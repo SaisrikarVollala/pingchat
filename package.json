@@ -1,0 +1,14 @@
+{
+  "name": "pingchat",
+  "private": true,
+  "description": "A scalable microservices-based chat application",
+  "scripts": {
+    "dev": "pnpm -r --parallel run dev",
+    "build": "pnpm -r run build",
+    "lint": "pnpm -r run lint",
+    "clean": "pnpm -r run clean"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  }
+}
