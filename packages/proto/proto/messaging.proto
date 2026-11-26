@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package messaging;
+
+service MessagingService {
+  rpc SendMessage (SendMessageRequest) returns (SendMessageResponse);
+  rpc UpdateReceipt (ReceiptRequest) returns (ReceiptResponse);
+}
+
+message SendMessageRequest {
+  string chatId = 1;
+  string senderId = 2;
+  string clientId = 3;
+  string clientMessageId = 4;
+  string type = 5; // "text" | "image" | "gif"
+  string body = 6;
+}
+
+message MessageData {
+  string id = 1;
+  string chatId = 2;
+  string senderId = 3;
+  string clientId = 4;
+  string clientMessageId = 5;
+  int32 sequenceNumber = 6;
+  string type = 7;
+  string body = 8;
+  string createdAt = 9;
+}
+
+message SendMessageResponse {
+  bool success = 1;
+  bool duplicate = 2;
+  MessageData message = 3;
+  string error = 4;
+}
+
+message ReceiptRequest {
+  string chatId = 1;
+  string userId = 2;
+  string clientId = 3;
+  string kind = 4; // "delivered" | "read"
+  int32 sequenceNumber = 5;
+}
+
+message ReceiptResponse {
+  bool success = 1;
+  string error = 2;
+}

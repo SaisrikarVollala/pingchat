@@ -1,0 +1,114 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id           String       @id @default(uuid())
+  email        String       @unique
+  username     String       @unique
+  displayName  String
+  avatarUrl    String?
+  password     String
+  memberships  Membership[]
+  messagesSent Message[]
+  chatsCreated Chat[]       @relation("CreatedBy")
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([username])
+  @@index([email])
+  @@map("users")
+}
+
+//virtual discriptors they just say  that the user is having the one to many realaiton with the memberships
+
+model Chat {
+  id                 String       @id @default(uuid())
+  type               String       // "direct" | "group"
+  directKey          String?      @unique // for identifying direct chat, e.g. "userA:userB"
+  name               String?
+  avatarUrl          String?
+  createdById        String
+  createdBy          User         @relation("CreatedBy", fields: [createdById], references: [id])
+  memberCount        Int          @default(0)
+  lastSequenceNumber Int          @default(0) // Monotonic per-conversation sequence number
+  memberships        Membership[]
+  messages           Message[]
+  outboxEntries      Outbox[]
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@map("chats")
+}
+
+model Membership {
+  id                          String   @id @default(uuid())
+  chatId                      String
+  chat                        Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  userId                      String
+  user                        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastDeliveredSequenceNumber Int      @default(0)
+  lastReadSequenceNumber      Int      @default(0)
+  joinedAtSequenceNumber      Int      @default(0)
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+
+  @@unique([chatId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model Message {
+  id              String   @id @default(uuid())
+  chatId          String
+  chat            Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  senderId        String
+  sender          User     @relation(fields: [senderId], references: [id])
+  clientId        String   // Device identifier of sender
+  clientMessageId String   // Sender's local deduplication ID
+  sequenceNumber  Int      // Monotonically ordered per-chat sequence
+  type            String   // "text" | "image" | "gif"
+  body            String
+  createdAt       DateTime @default(now())
+
+  @@unique([chatId, sequenceNumber])
+  @@unique([chatId, clientId, clientMessageId])
+  @@index([chatId, sequenceNumber(sort: Desc)])
+  @@map("messages")
+}
+
+model Outbox {
+  id          String    @id @default(uuid())
+  aggregateId String
+  chatId      String
+  chat        Chat      @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  eventType   String    // "message.created" | "receipt.updated" | "chat.updated"
+  payload     Json
+  status      String    @default("pending") // "pending" | "published"
+  attempts    Int       @default(0)
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, createdAt])
+  @@map("outbox")
+}
+
+model DevicePendingInbox {
+  id             String   @id @default(uuid())
+  deviceId       String   // Physical device receiving this copy
+  deviceOffset   Int      // Monotonically increasing per-device delivery offset
+  chatId         String
+  messageId      String
+  sequenceNumber Int
+  payload        Json
+  createdAt      DateTime @default(now())
+
+  @@unique([deviceId, deviceOffset])
+  @@index([deviceId, deviceOffset(sort: Asc)])
+  @@map("device_pending_inbox")
+}

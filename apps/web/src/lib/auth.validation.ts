@@ -22,6 +22,7 @@ export const CheckAuthResponseSchema = z.object({
   displayName: z.string(),
   email: z.email(),
   avatarUrl: z.string().optional(),
+  avatar: z.string().optional(),
 });
 
 export type TAuth = z.infer<typeof CheckAuthResponseSchema>;

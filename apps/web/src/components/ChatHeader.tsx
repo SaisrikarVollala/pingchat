@@ -27,7 +27,7 @@ const ChatHeader = () => {
 
         <div className="relative">
           <img
-            src={otherUser?.avatar || avatar}
+            src={otherUser?.avatar || (otherUser as any)?.avatarUrl || avatar}
             alt={otherUser?.displayName || "User"}
             className="w-10 h-10 rounded-full object-cover"
           />

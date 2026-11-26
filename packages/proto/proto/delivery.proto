@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package delivery;
+
+service DeliveryService {
+  // Gateway connects and stays open to receive streaming push events from delivery worker
+  rpc SubscribeGateway (GatewaySubscribeRequest) returns (stream GatewayEvent);
+  
+  // Relay worker pushes an outbox event to delivery worker
+  rpc PushEvent (PushEventRequest) returns (PushEventResponse);
+  
+  // Reconnecting offline device asks for missing backlog
+  rpc SyncBacklog (SyncBacklogRequest) returns (SyncBacklogResponse);
+  
+  // Client device acknowledges delivery (Deliver -> Ack -> Delete)
+  rpc AckDelivery (AckDeliveryRequest) returns (AckDeliveryResponse);
+}
+
+message GatewaySubscribeRequest {
+  string gatewayId = 1;
+}
+
+message GatewayEvent {
+  string type = 1; // "message.created" | "receipt.updated"
+  string chatId = 2;
+  int32 sequenceNumber = 3;
+  string targetSocketId = 4;
+  string targetDeviceId = 5;
+  string payloadJson = 6;
+}
+
+message PushEventRequest {
+  string eventType = 1;
+  string chatId = 2;
+  string aggregateId = 3;
+  int32 sequenceNumber = 4;
+  repeated string recipientUserIds = 5;
+  string excludeClientId = 6;
+  string payloadJson = 7;
+}
+
+message PushEventResponse {
+  bool success = 1;
+  int32 deliveredCount = 2;
+  string error = 3;
+}
+
+message SyncBacklogRequest {
+  string deviceId = 1;
+  int32 lastOffset = 2;
+  int32 limit = 3;
+}
+
+message PendingMessageItem {
+  int32 offset = 1;
+  string messageId = 2;
+  string chatId = 3;
+  int32 sequenceNumber = 4;
+  string payloadJson = 5;
+  string createdAt = 6;
+}
+
+message SyncBacklogResponse {
+  bool success = 1;
+  repeated PendingMessageItem items = 2;
+  bool hasMore = 3;
+  string error = 4;
+}
+
+message AckDeliveryRequest {
+  string deviceId = 1;
+  int32 offset = 2;
+}
+
+message AckDeliveryResponse {
+  bool success = 1;
+  string error = 2;
+}

@@ -79,7 +79,7 @@ const Sidebar = () => {
         {/* Profile Avatar */}
         <Link to="/profile">
           <img
-            src={authUser?.avatar || avatar}
+            src={authUser?.avatar || authUser?.avatarUrl || avatar}
             alt={authUser?.displayName || "User"}
             className="w-8 h-8 rounded-full object-cover"
           />

@@ -28,7 +28,7 @@ const SearchContainer = () => {
               className="w-full p-4 flex items-center gap-3 hover:bg-base-200 transition"
             >
               <img
-                src={user.avatar || avatar}
+                src={user.avatar || (user as any)?.avatarUrl || avatar}
                 className="w-12 h-12 rounded-full border border-base-300 object-cover flex-shrink-0"
                 alt={user.displayName}
               />

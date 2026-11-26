@@ -21,7 +21,7 @@ const ChatListItem = memo(
       >
         <div className="relative flex-shrink-0">
           <img
-            src={otherUser?.avatar || avatar}
+            src={otherUser?.avatar || (otherUser as any)?.avatarUrl || avatar}
             alt={otherUser?.displayName || "User"}
             className="w-12 h-12 rounded-full border border-base-300 object-cover"
           />
