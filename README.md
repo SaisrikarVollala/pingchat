@@ -1,245 +1,193 @@
 # PingChat
 
-A modern, real-time chat application built with the MERN stack (MongoDB, Express, React, Node.js) featuring WebSocket-based instant messaging, user authentication, and a beautiful UI.
+A scalable, microservices-based real-time chat application built with TypeScript, PostgreSQL (Prisma), Redis, gRPC, Socket.IO, Express, and React 19 in a `pnpm` monorepo.
 
 https://github.com/user-attachments/assets/d165da33-555e-43f9-9e6d-9501e19d588a
 
 
 
+## Architecture
 
+PingChat uses an event-driven microservices architecture with the transactional outbox pattern and gRPC for internal service-to-service communication:
+![alt text](image.png)
 
-![WhatsApp Image 2026-01-12 at 1 03 53 AM](https://github.com/user-attachments/assets/6323eff3-ba33-484a-ab8f-52079ceb2638)
+### Services & Packages
 
+| Workspace | Name | Role | Default Port |
+| --- | --- | --- | --- |
+| `apps/web` | `@pingchat/web` | React 19 + Vite frontend | `5173` |
+| `apps/api-service` | `@pingchat/api-service` | Express REST API (auth, chats, history, user search, profile) | `5000` |
+| `apps/gateway` | `@pingchat/gateway` | Socket.IO edge gateway with JWT + `deviceId` auth | `3001` |
+| `apps/messaging-service` | `@pingchat/messaging-service` | gRPC service for transactional message writes, receipts & outbox | `50051` |
+| `apps/relay-worker` | `@pingchat/relay-worker` | Polls `outbox` table and pushes events to `delivery-worker` | — |
+| `apps/delivery-worker` | `@pingchat/delivery-worker` | gRPC service for live gateway streaming & `device_pending_inbox` sync | `50052` |
+| `packages/db` | `@pingchat/db` | Prisma schema/client & Redis presence/lease/idempotency helpers | — |
+| `packages/proto` | `@pingchat/proto` | gRPC `.proto` definitions (`messaging.proto`, `delivery.proto`) & loaders | — |
+| `packages/shared` | `@pingchat/shared` | Shared Zod schemas, TypeScript types & error helpers | — |
+| `packages/tsconfig` | `@pingchat/tsconfig` | Shared TypeScript base configs | — |
 
+## Features
 
-
-
-##  Features
-
-- **Real-time Messaging**: Instant message delivery using Socket.IO
-- **User Authentication**: Secure JWT-based authentication with HTTP-only cookies
-- **Profile Management**: Update display name and profile picture
-- **Message Status**: Sent, Delivered, and Read indicators
-- **Online Status**: See when users are online/offline
-- **User Search**: Find and start conversations with other users
-- **Responsive Design**: Mobile-first design with TailwindCSS and DaisyUI
-- **Image Upload**: Cloudinary integration for avatar uploads with compression
-- **Redis Caching**: Efficient caching for online users and unread counts
-- **Type Safety**: Full TypeScript support on both frontend and backend
+- **Real-time Messaging**: Socket.IO edge gateway backed by gRPC streaming from `delivery-worker`
+- **Transactional Outbox & Idempotency**: Atomic PostgreSQL transactions for message sequencing (`lastSequenceNumber`), outbox events, and Redis idempotency keys (`clientMessageId`)
+- **Multi-Device Presence & Backlog Sync**: Per-device presence tracking in Redis, gateway TTL leases, and `device_pending_inbox` catch-up (`sync:backlog` / `ack:delivery`)
+- **Direct & Group Chats**: Supports both 1:1 direct chats (`directKey`) and group conversations
+- **Delivery & Read Receipts**: Watermark-based `delivered` and `read` sequence tracking per chat membership
+- **User Authentication**: JWT authentication stored in HTTP-only cookies with bcrypt password hashing
+- **Profile & Media**: Display name and avatar updates via Cloudinary
+- **End-to-End Type Safety**: Shared Prisma types, Zod validation schemas, and gRPC contracts across the monorepo
 
 ## Tech Stack
 
-### Frontend
-- **React 19** - UI library
-- **TypeScript** - Type safety
-- **Vite** - Build tool
-- **TailwindCSS 4** - Styling
-- **DaisyUI** - Component library
-- **Zustand** - State management
-- **Socket.IO Client** - Real-time communication
-- **React Router** - Navigation
-- **React Hot Toast** - Notifications
-- **Axios** - HTTP client
-- **Zod** - Schema validation
+### Frontend (`apps/web`)
+- **React 19** & **TypeScript**
+- **Vite 7**
+- **TailwindCSS 4** & **DaisyUI 5**
+- **Zustand** (state management)
+- **Socket.IO Client**, **Axios**, **React Router 7**, **React Hot Toast**, **Zod**
 
-### Backend
-- **Node.js** - Runtime
-- **Express 5** - Web framework
-- **TypeScript** - Type safety
-- **MongoDB** - Database
-- **Mongoose** - ODM
-- **Socket.IO** - WebSocket server
-- **Redis** - Caching
-- **JWT** - Authentication
-- **Bcrypt** - Password hashing
-- **Cloudinary** - Image storage
-- **Zod** - Schema validation
+### Backend & Infrastructure
+- **Node.js** & **TypeScript** (`tsx`)
+- **PostgreSQL** with **Prisma** (`@prisma/client`)
+- **Redis** (`ioredis`) for device presence, gateway leases, and idempotency
+- **gRPC** (`@grpc/grpc-js`, `@grpc/proto-loader`)
+- **Express 4** (`api-service`) & **Socket.IO 4** (`gateway`)
+- **JWT**, **bcryptjs**, **Cloudinary**, **Zod**
 
 ## Prerequisites
 
-Before you begin, ensure you have the following installed:
-- Node.js (v20.19.0 or higher)
-- MongoDB (local or Atlas account)
-- Redis (local or cloud instance)
-- Cloudinary account (for image uploads)
+- **Node.js** (v20.19.0 or higher)
+- **pnpm**
+- **PostgreSQL**
+- **Redis**
+- **Cloudinary** account (for profile avatar uploads)
 
-##  Installation
+## Installation & Setup
 
-### 1. Clone the repository
+### 1. Clone and install dependencies
+
 ```bash
 git clone https://github.com/yourusername/pingchat.git
 cd pingchat
+pnpm install
 ```
 
-### 2. Backend Setup
+### 2. Configure environment variables
 
-```bash
-cd backend
-npm install
-```
+Each service loads its own `.env` via `dotenv`. Configure the variables needed by the services you run:
 
-Create a `.env` file in the `backend` directory:
-
+**Database & Redis** (`packages/db`, `api-service`, `gateway`, `messaging-service`, `relay-worker`, `delivery-worker`):
 ```env
-# Database
-DB_URL=mongodb://localhost:27017/pingchat
-
-# Server
-PORT=5000
-NODE_ENV=development
-
-# Redis
+DATABASE_URL=postgresql://user:password@localhost:5432/pingchat
 REDIS_URL=localhost
 REDIS_PORT=6379
-REDIS_PASS=your_redis_password
+REDIS_PASS=
+NODE_ENV=development
+```
 
-# JWT
-JWT_SECRET=your_super_secret_jwt_key_here
-
-# Cloudinary
-Cloudinary_Cloud_Name=your_cloud_name
-Cloudinary_API_Key=your_api_key
-Cloudinary_API_Secret=your_api_secret
-
-# Client URL
+**`apps/api-service/.env`:**
+```env
+API_PORT=5000
 CLIENT_URL=http://localhost:5173
+JWT_SECRET=your_super_secret_jwt_key_here
+CLOUDINARY_CLOUD_NAME=your_cloud_name
+CLOUDINARY_API_KEY=your_api_key
+CLOUDINARY_API_SECRET=your_api_secret
 ```
 
-### 3. Frontend Setup
-
-```bash
-cd ../client
-npm install
+**`apps/gateway/.env`:**
+```env
+GATEWAY_PORT=3001
+GATEWAY_ID=gw-1
+CLIENT_URL=http://localhost:5173
+JWT_SECRET=your_super_secret_jwt_key_here
+MESSAGING_GRPC_TARGET=localhost:50051
+DELIVERY_GRPC_TARGET=localhost:50052
 ```
 
-Create a `.env` file in the `client` directory:
+**`apps/messaging-service/.env`:**
+```env
+MESSAGING_GRPC_PORT=50051
+```
 
+**`apps/delivery-worker/.env`:**
+```env
+DELIVERY_GRPC_PORT=50052
+```
+
+**`apps/relay-worker/.env`:**
+```env
+DELIVERY_GRPC_TARGET=localhost:50052
+SWEEP_INTERVAL_MS=1500
+```
+
+**`apps/web/.env.local`:**
 ```env
 VITE_API_URL=http://localhost:5000
 ```
 
+### 3. Initialize the database
+
+```bash
+pnpm --filter @pingchat/db db:generate
+pnpm --filter @pingchat/db db:push
+```
+
 ## Running the Application
 
-### Development Mode
-
-1. **Start Backend Server** (from `backend` directory):
+### Development (all workspaces)
 ```bash
-npm run dev
-```
-Server will run on `http://localhost:5000`
-
-2. **Start Frontend** (from `client` directory):
-```bash
-npm run dev
-```
-Client will run on `http://localhost:5173`
-
-### Production Build
-
-**Backend:**
-```bash
-cd backend
-npm run build
-npm start
+pnpm dev
 ```
 
-**Frontend:**
+Or run individual workspaces:
 ```bash
-cd client
-npm run build
-npm run preview
+pnpm --filter @pingchat/api-service dev
+pnpm --filter @pingchat/gateway dev
+pnpm --filter @pingchat/messaging-service dev
+pnpm --filter @pingchat/relay-worker dev
+pnpm --filter @pingchat/delivery-worker dev
+pnpm --filter @pingchat/web dev
 ```
 
-## 📁 Project Structure
+### Build & Lint
+```bash
+pnpm build
+pnpm lint
+```
+
+## Project Structure
 
 ```
 pingchat/
-├── backend/
-│   ├── src/
-│   │   ├── config/          # Configuration files
-│   │   ├── controller/      # Route controllers
-│   │   ├── middleware/      # Custom middleware
-│   │   ├── model/           # Mongoose models
-│   │   ├── router/          # Express routes
-│   │   ├── services/        # Business logic
-│   │   ├── validation/      # Zod schemas
-│   │   └── index.ts         # Entry point
-│   ├── package.json
-│   └── tsconfig.json
-│
-├── client/
-│   ├── src/
-│   │   ├── assets/          # Static assets
-│   │   ├── components/      # React components
-│   │   ├── lib/             # Utilities and config
-│   │   ├── pages/           # Page components
-│   │   ├── store/           # Zustand stores
-│   │   ├── App.tsx
-│   │   └── main.tsx
-│   ├── package.json
-│   └── vite.config.ts
-│
+├── apps/
+│   ├── api-service/         # Express REST API (auth, chats, messages, users, profile)
+│   ├── gateway/             # Socket.IO edge gateway
+│   ├── messaging-service/   # gRPC service for message persistence & outbox writes
+│   ├── relay-worker/        # Outbox poller forwarding events to delivery-worker
+│   ├── delivery-worker/     # gRPC streaming push & per-device pending inbox
+│   └── web/                 # React 19 + Vite frontend
+├── packages/
+│   ├── db/                  # Prisma schema/client & Redis utilities
+│   ├── proto/               # gRPC .proto definitions and loaders
+│   ├── shared/              # Shared Zod validation schemas, types & errors
+│   └── tsconfig/            # Shared TypeScript configurations
+├── package.json
+├── pnpm-workspace.yaml
 └── README.md
 ```
-
-## 🔑 Key Features Explained
-
-### Real-time Messaging
-- Socket.IO handles bidirectional communication
-- Messages are optimistically rendered for instant feedback
-- Acknowledgment system ensures message delivery
-
-### Authentication Flow
-1. User registers/logs in
-2. Server generates JWT token
-3. Token stored in HTTP-only cookie
-4. Protected routes validate token
-5. Socket connection authenticated via cookie
-
-### Message Status
-- **Sent**: Message sent to server
-- **Delivered**: Message delivered to recipient's socket
-- **Read**: Recipient opened the chat and viewed message
-
-### Caching Strategy
-- Online users stored in Redis hash
-- Unread counts cached per user-chat combination
-- Reduces database queries for frequently accessed data
-
-## UI Components
-
-- **Sidebar**: Chat list with search functionality
-- **ChatContainer**: Message display and input
-- **MessageBubble**: Individual message component
-- **SearchContainer**: User search interface
-- **ProfilePage**: User profile management
 
 ## Security Features
 
 - HTTP-only cookies for JWT storage
-- CORS configuration
-- Password hashing with bcrypt
-- Input validation with Zod
-- Environment variable protection
-- Secure cookie settings in production
+- CORS restricted to `CLIENT_URL` with credentials enabled
+- Password hashing with `bcryptjs`
+- Request and socket payload validation with `zod`
+- Membership verification inside PostgreSQL transactions before message creation
 
-## 📱 Responsive Design
+## Current Status & Notes
 
-The application is fully responsive with:
-- Mobile-first approach
-- Breakpoints for tablets and desktops
-- Touch-friendly interface
-- Optimized layouts for all screen sizes
-
-##  Known Limitations
-
-- No file/image messaging (text only)
-- No group chat functionality
-- No message editing/deletion
-- No typing indicators
-- Limited to single device per user
-
-
-
+- The backend microservices pipeline (`api-service`, `gateway`, `messaging-service`, `relay-worker`, `delivery-worker`) is implemented.
+- `apps/web` is still being updated from the legacy monolithic Socket.IO events/ports to match `apps/gateway` (`message:send` schema, `receipt:update`, `sync:backlog`, `ack:delivery`, `message.created`, `receipt.updated`, and `deviceId` handshake auth).
 
 Made with ❤️ and TypeScript
