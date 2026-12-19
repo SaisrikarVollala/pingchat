@@ -5,11 +5,16 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate dev"
   },
   "dependencies": {
-    "@pingchat/db": "workspace:*",
-    "@pingchat/shared": "workspace:*",
+    "@pingchat/chat-db": "workspace:*",
+    "@pingchat/redis": "workspace:*",
+    "@prisma/client": "^5.22.0",
+    "zod": "^3.23.8",
     "bcryptjs": "^2.4.3",
     "cloudinary": "^2.5.1",
     "cookie-parser": "^1.4.7",
@@ -26,6 +31,7 @@
     "@types/express": "^5.0.0",
     "@types/jsonwebtoken": "^9.0.8",
     "@types/node": "^22.0.0",
+    "prisma": "^5.22.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.0"
   }

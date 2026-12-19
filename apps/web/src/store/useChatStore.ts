@@ -7,17 +7,28 @@ import { formatMessageTime } from "../lib/formatMessageTime";
 
 export interface lastMessageType {
   content: string;
+  body?: string;
+  sequenceNumber?: number;
   createdAt: string;
   senderId: string;
   readAt: string | null;
   deliveredAt: string | null;
 }
 
-type AckResponse<T> =
-  | { success: false; error: string }
-  | { success: true; message: T };
+interface GatewayMessage {
+  id: string;
+  chatId: string;
+  senderId: string;
+  clientMessageId?: string;
+  sequenceNumber: number;
+  type: "text" | "image" | "gif";
+  body: string;
+  createdAt: string;
+}
 
-type MsgMeta = { senderId: string; chatId: string; messageId: string };
+type AckResponse =
+  | { success: false; error: string }
+  | { success: true; message: GatewayMessage; duplicate?: boolean };
 
 export interface Chat {
   _id: string;
@@ -26,12 +37,17 @@ export interface Chat {
   updatedAt: string;
   unreadCount: number;
   isOnline?: boolean;
+  lastSequenceNumber?: number;
+  lastReadSequenceNumber?: number;
 }
 
 export interface Message {
   _id: string;
   chatId: string;
   content: string;
+  body?: string;
+  sequenceNumber?: number;
+  clientMessageId?: string;
   senderId: string;
   createdAt: string;
   deliveredAt: string | null;
@@ -49,11 +65,32 @@ export interface TChatStore {
   fetchChats: () => Promise<void>;
   fetchMessages: (chatId: string) => Promise<void>;
   sendMessage: (chatId: string, content: string) => void;
-  markAsRead: (chatId: string, otherUserId: string) => void;
-  deleteChat: (chatId: string) => Promise<void>;
+  markAsRead: (chatId: string, otherUserId?: string) => void;
   initSocket: () => void;
   cleanupSocket: () => void;
   reset: () => void;
+}
+
+function normalizeGatewayMessage(msg: GatewayMessage): Message {
+  return {
+    _id: msg.id,
+    chatId: msg.chatId,
+    content: msg.body,
+    body: msg.body,
+    sequenceNumber: msg.sequenceNumber,
+    clientMessageId: msg.clientMessageId,
+    senderId: msg.senderId,
+    createdAt: msg.createdAt,
+    deliveredAt: null,
+    readAt: null,
+  };
+}
+
+function generateClientMessageId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export const useChatStore = create<TChatStore>((set, get) => ({
@@ -89,23 +126,24 @@ export const useChatStore = create<TChatStore>((set, get) => ({
       const { data } = await axiosInstance.get(`/chats/${chatId}/messages`);
       if (!data.success) throw new Error(data.error);
 
-      const sorted = [...data.messages].sort(
-        (a: Message, b: Message) =>
-          +new Date(a.createdAt) - +new Date(b.createdAt)
-      );
+      const sorted: Message[] = [...data.messages]
+        .map((m: any) => ({
+          ...m,
+          content: m.content ?? m.body ?? "",
+          deliveredAt: m.deliveredAt ?? null,
+          readAt: m.readAt ?? null,
+        }))
+        .sort(
+          (a: Message, b: Message) =>
+            (a.sequenceNumber ?? 0) - (b.sequenceNumber ?? 0) ||
+            +new Date(a.createdAt) - +new Date(b.createdAt)
+        );
 
       set((s) => ({
         messages: { ...s.messages, [chatId]: sorted },
       }));
 
-      const myId = useAuthStore.getState().authUser?._id;
-      const chat = get().chats.find((c) => c._id === chatId);
-
-      const otherUsers =
-        chat?.participants.filter((u) => u._id !== myId).map((u) => u._id) ||
-        [];
-
-      otherUsers.forEach((id) => get().markAsRead(chatId, id));
+      get().markAsRead(chatId);
     } catch {
       toast.error("Failed to load messages");
     } finally {
@@ -122,22 +160,22 @@ export const useChatStore = create<TChatStore>((set, get) => ({
 
     const { currentChat } = get();
     if (!currentChat) return toast.error("No chat selected");
-
     if (currentChat._id !== chatId) return;
 
     const trimmed = content.trim();
     if (!trimmed) return;
 
-    const tempId = `temp-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 6)}`;
+    const clientMessageId = generateClientMessageId();
+    const tempId = `temp-${clientMessageId}`;
 
     const optimisticMessage: Message = {
       _id: tempId,
       chatId,
       content: trimmed,
+      body: trimmed,
+      clientMessageId,
       senderId: userId,
-      createdAt: formatMessageTime(new Date()),
+      createdAt: new Date().toISOString(),
       deliveredAt: null,
       readAt: null,
     };
@@ -152,7 +190,14 @@ export const useChatStore = create<TChatStore>((set, get) => ({
           c._id === chatId
             ? {
                 ...c,
-                lastMessage: optimisticMessage,
+                lastMessage: {
+                  content: trimmed,
+                  body: trimmed,
+                  createdAt: optimisticMessage.createdAt,
+                  senderId: userId,
+                  deliveredAt: null,
+                  readAt: null,
+                },
                 updatedAt: optimisticMessage.createdAt,
               }
             : c
@@ -162,27 +207,31 @@ export const useChatStore = create<TChatStore>((set, get) => ({
 
     socket.emit(
       "message:send",
-      { chatId, senderId: userId, content: trimmed },
-      (response: AckResponse<Message>) => {
+      {
+        chatId,
+        clientMessageId,
+        type: "text",
+        body: trimmed,
+      },
+      (response: AckResponse) => {
         if (!response.success) {
           toast.error(response.error || "Failed to send message");
 
           set((s) => ({
             messages: {
               ...s.messages,
-              [chatId]: s.messages[chatId].filter((m) => m._id !== tempId),
+              [chatId]: (s.messages[chatId] || []).filter((m) => m._id !== tempId),
             },
           }));
-
           return;
         }
 
-        const serverMessage = response.message;
+        const serverMessage = normalizeGatewayMessage(response.message);
 
         set((s) => ({
           messages: {
             ...s.messages,
-            [chatId]: s.messages[chatId].map((m) =>
+            [chatId]: (s.messages[chatId] || []).map((m) =>
               m._id === tempId ? serverMessage : m
             ),
           },
@@ -191,7 +240,16 @@ export const useChatStore = create<TChatStore>((set, get) => ({
               c._id === chatId
                 ? {
                     ...c,
-                    lastMessage: serverMessage,
+                    lastSequenceNumber: serverMessage.sequenceNumber,
+                    lastMessage: {
+                      content: serverMessage.content,
+                      body: serverMessage.body,
+                      sequenceNumber: serverMessage.sequenceNumber,
+                      createdAt: serverMessage.createdAt,
+                      senderId: serverMessage.senderId,
+                      deliveredAt: null,
+                      readAt: null,
+                    },
                     updatedAt: serverMessage.createdAt,
                   }
                 : c
@@ -202,21 +260,14 @@ export const useChatStore = create<TChatStore>((set, get) => ({
     );
   },
 
-  markAsRead: (chatId: string, otherUserId: string) => {
-    const socket = useAuthStore.getState().socket;
-
-    if (socket?.connected) {
-      socket.emit("chat:read", { chatId, otherUserId });
-    }
-
+  markAsRead: (chatId: string) => {
     set((s) => ({
       messages: {
         ...s.messages,
-        [chatId]: (s.messages[chatId] || []).map((m) =>
-          m.senderId === otherUserId
-            ? { ...m, readAt:formatMessageTime(new Date()) }
-            : m
-        ),
+        [chatId]: (s.messages[chatId] || []).map((m) => ({
+          ...m,
+          readAt: m.readAt || formatMessageTime(new Date()),
+        })),
       },
       chats: s.chats.map((c) =>
         c._id === chatId ? { ...c, unreadCount: 0 } : c
@@ -224,117 +275,114 @@ export const useChatStore = create<TChatStore>((set, get) => ({
     }));
   },
 
-  deleteChat: async (chatId: string) => {
-    try {
-      const { data } = await axiosInstance.delete(`/chats/${chatId}`);
-      if (!data.success) throw new Error(data.error);
-
-      set((s) => ({
-        chats: s.chats.filter((c) => c._id !== chatId),
-        messages: { ...s.messages, [chatId]: [] },
-        currentChat: s.currentChat?._id === chatId ? null : s.currentChat,
-      }));
-
-      toast.success("Chat deleted");
-    } catch {
-      toast.error("Failed to delete");
-    }
-  },
-
   initSocket: () => {
     const socket = useAuthStore.getState().socket;
+    const userId = useAuthStore.getState().authUser?._id;
     if (!socket) return;
 
-    // Remove old listeners before adding new ones
     get().cleanupSocket();
 
-    socket.on("message:received", (msg: Message) => {
+    const applyIncomingMessage = (rawMsg: GatewayMessage) => {
+      const msg = normalizeGatewayMessage(rawMsg);
       const { currentChat } = get();
       const isCurrentChat = currentChat?._id === msg.chatId;
 
-      set((s) => ({
-        messages: {
-          ...s.messages,
-          [msg.chatId]: [...(s.messages[msg.chatId] || []), msg],
-        },
-        chats: s.chats
-          .map((c) =>
-            c._id === msg.chatId
-              ? {
-                  ...c,
-                  lastMessage: msg,
-                  updatedAt: msg.createdAt,
-                  unreadCount: isCurrentChat
-                    ? c.unreadCount
-                    : c.unreadCount + 1,
-                }
-              : c
-          )
-          .sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)),
-      }));
+      set((s) => {
+        const existing = s.messages[msg.chatId] || [];
+        const alreadyExists = existing.some(
+          (m) =>
+            m._id === msg._id ||
+            (msg.clientMessageId && m.clientMessageId === msg.clientMessageId)
+        );
+        if (alreadyExists) return s;
 
-      const meta: MsgMeta = {
-        messageId: msg._id,
-        senderId: msg.senderId,
-        chatId: msg.chatId,
-      };
-      socket.emit("message:receivedSuccess", meta);
-
-      if (isCurrentChat) {
-        get().markAsRead(msg.chatId, msg.senderId);
-      }
-    });
-
-    socket.on(
-      "message:delivered",
-      ({ messageId, chatId }: { messageId: string; chatId: string }) => {
-        set((s) => ({
+        return {
           messages: {
             ...s.messages,
-            [chatId]: (s.messages[chatId] || []).map((m) =>
-              m._id === messageId
-                ? { ...m, deliveredAt: formatMessageTime(new Date()) }
-                : m
-            ),
+            [msg.chatId]: [...existing, msg],
           },
-        }));
-      }
-    );
+          chats: s.chats
+            .map((c) =>
+              c._id === msg.chatId
+                ? {
+                    ...c,
+                    lastSequenceNumber: msg.sequenceNumber,
+                    lastMessage: {
+                      content: msg.content,
+                      body: msg.body,
+                      sequenceNumber: msg.sequenceNumber,
+                      createdAt: msg.createdAt,
+                      senderId: msg.senderId,
+                      deliveredAt: null,
+                      readAt: null,
+                    },
+                    updatedAt: msg.createdAt,
+                    unreadCount: isCurrentChat ? c.unreadCount : c.unreadCount + 1,
+                  }
+                : c
+            )
+            .sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)),
+        };
+      });
+    };
 
-    socket.on("chat:messageRead", ({ chatId }) => {
-      set((s) => ({
-        messages: {
-          ...s.messages,
-          [chatId]: (s.messages[chatId] || []).map((m) => ({
-            ...m,
-            readAt:formatMessageTime(new Date()),
-          })),
-        },
-        chats: s.chats.map((c) =>
-          c._id === chatId ? { ...c, unreadCount: 0 } : c
-        ),
-      }));
+    socket.on("message.created", (rawMsg: GatewayMessage) => {
+      applyIncomingMessage(rawMsg);
     });
 
-    socket.on("user:online", (userId: string) => {
+    socket.on("user:online", (onlineUserId: string) => {
       set((s) => ({
         chats: s.chats.map((c) =>
-          c.participants.some((p) => p._id === userId)
+          c.participants.some((p) => p._id === onlineUserId)
             ? { ...c, isOnline: true }
             : c
         ),
       }));
     });
 
-    socket.on("user:offline", (userId: string) => {
+    socket.on("user:offline", (offlineUserId: string) => {
       set((s) => ({
         chats: s.chats.map((c) =>
-          c.participants.some((p) => p._id === userId)
+          c.participants.some((p) => p._id === offlineUserId)
             ? { ...c, isOnline: false }
             : c
         ),
       }));
     });
+
+    // Sync offline backlog for this user on connect
+    if (userId) {
+      const storageKey = `pingchat:lastOffset:${userId}`;
+      const lastOffset = Number(localStorage.getItem(storageKey) || "0");
+
+      socket.emit(
+        "sync:backlog",
+        { lastOffset, limit: 50 },
+        (res: { success: boolean; items?: any[]; hasMore?: boolean }) => {
+          if (!res?.success || !res.items || res.items.length === 0) return;
+
+          let maxOffset = lastOffset;
+          for (const item of res.items) {
+            try {
+              const payload = JSON.parse(item.payloadJson);
+              if (payload?.id && payload?.body) {
+                applyIncomingMessage(payload);
+              }
+              if (typeof item.offset === "number" && item.offset > maxOffset) {
+                maxOffset = item.offset;
+              }
+            } catch {
+              // ignore malformed backlog item
+            }
+          }
+
+          if (maxOffset > lastOffset) {
+            localStorage.setItem(storageKey, String(maxOffset));
+            socket.emit("ack:delivery", { offset: maxOffset });
+          }
+        }
+      );
+    }
 
     set({ socketInitialized: true });
   },
@@ -343,9 +391,7 @@ export const useChatStore = create<TChatStore>((set, get) => ({
     const socket = useAuthStore.getState().socket;
     if (!socket) return;
 
-    socket.off("message:received");
-    socket.off("message:delivered");
-    socket.off("chat:messageRead");
+    socket.off("message.created");
     socket.off("user:online");
     socket.off("user:offline");
   },

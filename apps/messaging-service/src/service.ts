@@ -1,16 +1,35 @@
-import { prisma, redis, redisKeys, redisTtl } from "@pingchat/db";
-import { SendMessageInput, ReceiptInput } from "@pingchat/shared";
+import { redis, redisKeys, redisTtl } from "@pingchat/redis";
+import { getSingleChatShard } from "@pingchat/chat-db";
+
+export type MessageType = "text" | "image" | "gif";
+
+export interface SendMessageInput {
+  chatId: string;
+  senderId: string;
+  clientMessageId: string;
+  type: MessageType;
+  body: string;
+}
+
+let chatDbInstance: ReturnType<typeof getSingleChatShard> | null = null;
+function getChatDb() {
+  if (!chatDbInstance) {
+    chatDbInstance = getSingleChatShard();
+  }
+  return chatDbInstance;
+}
 
 export async function processSendMessage(input: SendMessageInput) {
-  const idempotencyKey = redisKeys.idempotency(input.chatId, input.clientId, input.clientMessageId);
+  const chatDb = getChatDb();
+  const idempotencyKey = redisKeys.idempotency(input.chatId, input.senderId, input.clientMessageId);
   const claimed = await redis.set(idempotencyKey, "pending", "EX", redisTtl.idempotencySeconds, "NX");
 
   if (!claimed) {
-    const existing = await prisma.message.findUnique({
+    const existing = await chatDb.message.findUnique({
       where: {
-        chatId_clientId_clientMessageId: {
+        chatId_senderId_clientMessageId: {
           chatId: input.chatId,
-          clientId: input.clientId,
+          senderId: input.senderId,
           clientMessageId: input.clientMessageId,
         },
       },
@@ -22,7 +41,6 @@ export async function processSendMessage(input: SendMessageInput) {
           id: existing.id,
           chatId: existing.chatId,
           senderId: existing.senderId,
-          clientId: existing.clientId,
           clientMessageId: existing.clientMessageId,
           sequenceNumber: existing.sequenceNumber,
           type: existing.type,
@@ -42,7 +60,7 @@ export async function processSendMessage(input: SendMessageInput) {
     // 4. Update sender's membership watermarks
     // 5. Snapshot group members
     // 6. Insert Outbox row
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await chatDb.$transaction(async (tx) => {
       const membership = await tx.membership.findUnique({
         where: {
           chatId_userId: {
@@ -70,7 +88,6 @@ export async function processSendMessage(input: SendMessageInput) {
         data: {
           chatId: input.chatId,
           senderId: input.senderId,
-          clientId: input.clientId,
           clientMessageId: input.clientMessageId,
           sequenceNumber: nextSequence,
           type: input.type,
@@ -103,7 +120,6 @@ export async function processSendMessage(input: SendMessageInput) {
         id: message.id,
         chatId: message.chatId,
         senderId: message.senderId,
-        clientId: message.clientId,
         clientMessageId: message.clientMessageId,
         sequenceNumber: message.sequenceNumber,
         type: message.type,
@@ -114,10 +130,8 @@ export async function processSendMessage(input: SendMessageInput) {
 
       await tx.outbox.create({
         data: {
-          aggregateId: message.id,
-          chatId: message.chatId,
-          eventType: "message.created",
-          payload,
+          messageId: message.id,
+          recipientUserIds,
         },
       });
 
@@ -130,55 +144,4 @@ export async function processSendMessage(input: SendMessageInput) {
     await redis.del(idempotencyKey);
     throw error;
   }
-}
-
-export async function processUpdateReceipt(input: ReceiptInput) {
-  const chat = await prisma.chat.findUnique({
-    where: { id: input.chatId },
-    select: { lastSequenceNumber: true },
-  });
-
-  if (!chat) throw new Error("Chat not found");
-
-  const validSequence = Math.min(input.sequenceNumber, chat.lastSequenceNumber);
-
-  await prisma.$transaction(async (tx) => {
-    const dataToUpdate: Record<string, number> = {
-      lastDeliveredSequenceNumber: validSequence,
-    };
-    if (input.kind === "read") {
-      dataToUpdate.lastReadSequenceNumber = validSequence;
-    }
-
-    await tx.membership.update({
-      where: {
-        chatId_userId: {
-          chatId: input.chatId,
-          userId: input.userId,
-        },
-      },
-      data: dataToUpdate,
-    });
-
-    const members = await tx.membership.findMany({
-      where: { chatId: input.chatId },
-      select: { userId: true },
-    });
-
-    await tx.outbox.create({
-      data: {
-        aggregateId: input.chatId,
-        chatId: input.chatId,
-        eventType: "receipt.updated",
-        payload: {
-          chatId: input.chatId,
-          userId: input.userId,
-          kind: input.kind,
-          sequenceNumber: validSequence,
-          excludeClientId: input.clientId,
-          recipientUserIds: members.map((m) => m.userId),
-        },
-      },
-    });
-  });
 }

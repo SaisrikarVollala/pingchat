@@ -21,8 +21,8 @@ const ChatListItem = memo(
       >
         <div className="relative flex-shrink-0">
           <img
-            src={otherUser?.avatar || (otherUser as any)?.avatarUrl || avatar}
-            alt={otherUser?.displayName || "User"}
+            src={otherUser?.avatar || avatar}
+            alt={otherUser?.username || "User"}
             className="w-12 h-12 rounded-full border border-base-300 object-cover"
           />
           {chat.isOnline && (
@@ -33,7 +33,7 @@ const ChatListItem = memo(
         <div className="flex-1 min-w-0 text-left">
           <div className="flex items-center justify-between mb-1">
             <h3 className="font-semibold truncate text-sm">
-              {otherUser?.displayName || otherUser?.username}
+              {otherUser?.username}
             </h3>
 
             {chat.lastMessage?.createdAt && (

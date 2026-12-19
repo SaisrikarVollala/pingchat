@@ -27,8 +27,8 @@ const ChatHeader = () => {
 
         <div className="relative">
           <img
-            src={otherUser?.avatar || (otherUser as any)?.avatarUrl || avatar}
-            alt={otherUser?.displayName || "User"}
+            src={otherUser?.avatar || avatar}
+            alt={otherUser?.username || "User"}
             className="w-10 h-10 rounded-full object-cover"
           />
           {currentChat.isOnline && (
@@ -37,7 +37,7 @@ const ChatHeader = () => {
         </div>
         <div>
           <h2 className="font-semibold text-sm">
-            {otherUser?.displayName || otherUser?.username}
+            {otherUser?.username}
           </h2>
           <p className="text-xs text-base-content/60">
             {currentChat.isOnline ? "online" : "offline"}

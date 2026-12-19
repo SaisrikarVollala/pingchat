@@ -5,9 +5,9 @@ import { startRelayWorker } from "./relay";
 
 const worker = startRelayWorker();
 
-const shutdown = () => {
+const shutdown = async () => {
   console.log("Shutting down relay-worker...");
-  worker.stop();
+  await worker.stop();
   process.exit(0);
 };
 

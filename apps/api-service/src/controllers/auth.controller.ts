@@ -1,8 +1,8 @@
 import { Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma } from "@pingchat/db";
-import { registerSchema, loginSchema, AuthToken } from "@pingchat/shared";
+import { usersPrisma } from "../db/usersPrisma";
+import { registerSchema, loginSchema, AuthToken } from "../validation";
 
 const JWT_SECRET = process.env.JWT_SECRET || "default_jwt_secret";
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -16,9 +16,9 @@ function generateToken(payload: AuthToken): string {
 
 export async function handleRegister(req: Request, res: Response) {
   try {
-    const { username, email, password, displayName } = registerSchema.parse(req.body);
+    const { username, email, password } = registerSchema.parse(req.body);
 
-    const existingUser = await prisma.user.findFirst({
+    const existingUser = await usersPrisma.user.findFirst({
       where: {
         OR: [{ username }, { email }],
       },
@@ -30,11 +30,10 @@ export async function handleRegister(req: Request, res: Response) {
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const user = await prisma.user.create({
+    const user = await usersPrisma.user.create({
       data: {
         username,
         email,
-        displayName,
         password: passwordHash,
       },
     });
@@ -42,8 +41,6 @@ export async function handleRegister(req: Request, res: Response) {
     const token = generateToken({
       _id: user.id,
       username: user.username,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
       email: user.email,
     });
 
@@ -71,7 +68,7 @@ export async function handleLogin(req: Request, res: Response) {
   try {
     const { username, password } = loginSchema.parse(req.body);
 
-    const user = await prisma.user.findUnique({ where: { username } });
+    const user = await usersPrisma.user.findUnique({ where: { username } });
     if (!user) {
       return res.status(400).json({ success: false, message: "Invalid username or password" });
     }
@@ -84,8 +81,6 @@ export async function handleLogin(req: Request, res: Response) {
     const token = generateToken({
       _id: user.id,
       username: user.username,
-      displayName: user.displayName,
-      avatarUrl: user.avatarUrl,
       email: user.email,
     });
 

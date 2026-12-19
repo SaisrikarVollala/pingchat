@@ -28,14 +28,14 @@ const SearchContainer = () => {
               className="w-full p-4 flex items-center gap-3 hover:bg-base-200 transition"
             >
               <img
-                src={user.avatar || (user as any)?.avatarUrl || avatar}
+                src={user.avatar || avatar}
                 className="w-12 h-12 rounded-full border border-base-300 object-cover flex-shrink-0"
-                alt={user.displayName}
+                alt={user.username}
               />
 
               <div className="flex flex-col text-left flex-1 min-w-0">
                 <h3 className="font-semibold truncate">
-                  {user.displayName || user.username}
+                  {user.username}
                 </h3>
                 <p className="text-sm opacity-70 truncate">@{user.username}</p>
               </div>

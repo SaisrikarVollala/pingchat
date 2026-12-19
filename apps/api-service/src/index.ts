@@ -6,7 +6,6 @@ dotenv.config();
 
 import { handleRegister, handleLogin, handleLogout, checkAuth } from "./controllers/auth.controller";
 import { getChats, createChat, createGroup, getMessages, findUsers } from "./controllers/chat.controller";
-import { updateProfile } from "./controllers/user.controller";
 import { authenticateToken } from "./middlewares/auth.middleware";
 
 const app = express();
@@ -30,15 +29,12 @@ app.post("/api/auth/login", handleLogin);
 app.post("/api/auth/logout", handleLogout);
 app.get("/api/auth/check", authenticateToken, checkAuth);
 
-// Chat & Message Routes
+
 app.get("/api/chats", authenticateToken, getChats);
 app.post("/api/chat/User", authenticateToken, createChat);
 app.post("/api/chats/group", authenticateToken, createGroup);
 app.get("/api/chats/:chatId/messages", authenticateToken, getMessages);
 app.post("/api/users/search", authenticateToken, findUsers);
-
-// User Routes
-app.put("/api/user/profile", authenticateToken, updateProfile);
 
 app.get("/", (req, res) => {
   res.send("PingChat API Service (PostgreSQL) is running");

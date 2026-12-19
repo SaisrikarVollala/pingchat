@@ -2,13 +2,13 @@ import { Server, Socket } from "socket.io";
 import { parse } from "cookie";
 import jwt from "jsonwebtoken";
 import {
-  registerDevicePresence,
-  unregisterDevicePresence,
+  registerUserPresence,
+  unregisterUserPresence,
   renewGatewayLease,
   removeGatewayLease,
-} from "@pingchat/db";
+} from "@pingchat/redis";
 import { grpc, loadMessagingPackage, loadDeliveryPackage } from "@pingchat/proto";
-import { sendMessageSchema, receiptSchema, syncSchema } from "@pingchat/shared";
+import { sendMessageSchema, syncSchema } from "./validation";
 
 const MESSAGING_TARGET = process.env.MESSAGING_GRPC_TARGET || "localhost:50051";
 const DELIVERY_TARGET = process.env.DELIVERY_GRPC_TARGET || "localhost:50052";
@@ -41,7 +41,7 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
     const stream = deliveryClient.SubscribeGateway({ gatewayId });
 
     stream.on("data", (event: any) => {
-      // Incoming push from delivery-worker for a device on this gateway!
+      // Incoming push from delivery-worker for a user on this gateway
       const targetSocket = io.sockets.sockets.get(event.targetSocketId);
       if (targetSocket) {
         try {
@@ -66,7 +66,7 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
 
   connectDeliveryStream();
 
-  // 3. Socket.io Authentication Handshake
+  // 3. Socket.io Authentication Handshake (JWT -> userId)
   io.use(async (socket: Socket, next) => {
     try {
       const cookieHeader = socket.handshake.headers.cookie;
@@ -85,13 +85,7 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
         return next(new Error("Authentication failed: Invalid token"));
       }
 
-      const deviceId = socket.handshake.auth?.clientId || socket.handshake.auth?.deviceId;
-      if (!deviceId || typeof deviceId !== "string" || deviceId.length < 4) {
-        return next(new Error("Authentication failed: clientId/deviceId is required"));
-      }
-
       socket.data.userId = decoded._id;
-      socket.data.deviceId = deviceId;
       next();
     } catch {
       next(new Error("Authentication failed"));
@@ -101,15 +95,14 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
   // 4. Socket Connection Handling
   io.on("connection", async (socket: Socket) => {
     const userId = socket.data.userId as string;
-    const deviceId = socket.data.deviceId as string;
 
-    // Register active device in Redis routing directory
-    await registerDevicePresence({
-      deviceId,
+    // Register active user in Redis routing directory
+    await registerUserPresence({
       userId,
       gatewayId,
       socketId: socket.id,
     });
+    socket.broadcast.emit("user:online", userId);
 
     // Inbound Message: Forward to messaging-service via gRPC
     socket.on("message:send", (payload: unknown, ack?: (res: any) => void) => {
@@ -120,7 +113,6 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
           {
             chatId: input.chatId,
             senderId: userId,
-            clientId: deviceId,
             clientMessageId: input.clientMessageId,
             type: input.type,
             body: input.body,
@@ -143,38 +135,13 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
       }
     });
 
-    // Receipt Update (delivered / read watermark)
-    socket.on("receipt:update", (payload: unknown, ack?: (res: any) => void) => {
-      try {
-        const input = receiptSchema.parse(payload);
-        messagingClient.UpdateReceipt(
-          {
-            chatId: input.chatId,
-            userId,
-            clientId: deviceId,
-            kind: input.kind,
-            sequenceNumber: input.sequenceNumber,
-          },
-          (err: any, res: any) => {
-            if (err || !res?.success) {
-              ack?.({ success: false, error: err?.message || res?.error });
-            } else {
-              ack?.({ success: true });
-            }
-          }
-        );
-      } catch (err: any) {
-        ack?.({ success: false, error: err.message });
-      }
-    });
-
     // Offline Backlog Sync (client reconnecting)
     socket.on("sync:backlog", (payload: unknown, ack?: (res: any) => void) => {
       try {
         const input = syncSchema.parse(payload);
         deliveryClient.SyncBacklog(
           {
-            deviceId: input.deviceId,
+            userId,
             lastOffset: input.lastOffset,
             limit: input.limit || 50,
           },
@@ -195,7 +162,7 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
     socket.on("ack:delivery", (payload: { offset: number }, ack?: (res: any) => void) => {
       if (typeof payload?.offset === "number") {
         deliveryClient.AckDelivery(
-          { deviceId, offset: payload.offset },
+          { userId, offset: payload.offset },
           (err: any, res: any) => {
             ack?.({ success: !err && res?.success });
           }
@@ -204,8 +171,15 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
     });
 
     // Disconnect cleanup
-    socket.on("disconnect", () => {
-      void unregisterDevicePresence(deviceId, userId);
+    socket.on("disconnect", async () => {
+      try {
+        const removed = await unregisterUserPresence(userId, socket.id);
+        if (removed) {
+          socket.broadcast.emit("user:offline", userId);
+        }
+      } catch (err) {
+        console.error("[gateway] Disconnect presence cleanup failed:", err);
+      }
     });
   });
 

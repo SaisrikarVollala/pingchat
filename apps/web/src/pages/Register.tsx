@@ -19,7 +19,6 @@ const Register = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
     username: "",
-    displayName: "",
     email: "",
     password: "",
   });
@@ -72,18 +71,6 @@ const Register = () => {
                 className="input input-bordered w-full pl-10"
                 value={formData.username}
                 onChange={handleChange("username")}
-                disabled={isSigningUp}
-              />
-            </div>
-
-            <div className="relative">
-              <User className="absolute left-3 top-3.5 size-5 text-base-content/40" />
-              <input
-                type="text"
-                placeholder="Display Name"
-                className="input input-bordered w-full pl-10"
-                value={formData.displayName}
-                onChange={handleChange("displayName")}
                 disabled={isSigningUp}
               />
             </div>

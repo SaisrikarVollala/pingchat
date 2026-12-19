@@ -1,0 +1,70 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("CHAT_SHARD_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/client"
+}
+
+model Chat {
+  id                 String       @id @default(uuid())
+  type               String // "direct" | "group"
+  directKey          String?      @unique // for identifying direct chat, e.g. "userA:userB"
+  name               String?
+  avatarUrl          String?
+  createdById        String
+  memberCount        Int          @default(0)
+  lastSequenceNumber Int          @default(0) // Monotonic per-conversation sequence number
+  memberships        Membership[]
+  messages           Message[]
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@map("chats")
+}
+
+model Membership {
+  id                          String @id @default(uuid())
+  chatId                      String
+  chat                        Chat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  userId                      String
+  lastDeliveredSequenceNumber Int    @default(0)
+  lastReadSequenceNumber      Int    @default(0)
+  joinedAtSequenceNumber      Int    @default(0)
+
+  @@unique([chatId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model Message {
+  id              String   @id @default(uuid())
+  chatId          String
+  chat            Chat     @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  senderId        String
+  clientMessageId String // Sender's local deduplication ID
+  sequenceNumber  Int // Monotonically ordered per-chat sequence
+  type            String // "text" | "image" | "gif"
+  body            String
+  createdAt       DateTime @default(now())
+  outboxEntry     Outbox?
+
+  @@unique([chatId, sequenceNumber])
+  @@unique([chatId, senderId, clientMessageId])
+  @@index([chatId, sequenceNumber(sort: Desc)])
+  @@map("messages")
+}
+
+model Outbox {
+  id               String   @id @default(uuid())
+  messageId        String   @unique
+  message          Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  recipientUserIds String[]
+  status           String   @default("pending") // "pending"
+  createdAt        DateTime @default(now())
+
+  @@index([status, createdAt])
+  @@map("outbox")
+}

@@ -8,9 +8,9 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@pingchat/db": "workspace:*",
     "@pingchat/proto": "workspace:*",
-    "@pingchat/shared": "workspace:*",
+    "@pingchat/redis": "workspace:*",
+    "zod": "^3.23.8",
     "cookie": "^1.0.2",
     "dotenv": "^16.4.7",
     "jsonwebtoken": "^9.0.2",

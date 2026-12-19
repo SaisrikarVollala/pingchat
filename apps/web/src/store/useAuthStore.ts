@@ -11,7 +11,6 @@ interface AuthStore {
   isCheckingAuth: boolean;
   isLoggingIn: boolean;
   isSigningUp: boolean;
-  isUpdatingProfile: boolean;
   socket: Socket | null;
   isConnected: boolean;
 
@@ -19,10 +18,6 @@ interface AuthStore {
   login: (data: TLoginForm) => Promise<void>;
   signUp: (data: TRegisterForm) => Promise<boolean>;
   logout: () => Promise<void>;
-  updateProfile: (data: {
-    displayName?: string;
-    avatar?: string;
-  }) => Promise<boolean>;
   connectSocket: () => void;
   disconnectSocket: () => void;
 }
@@ -33,7 +28,6 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   isCheckingAuth: true,
   isLoggingIn: false,
   isSigningUp: false,
-  isUpdatingProfile: false,
   socket: null,
   isConnected: false,
 
@@ -103,41 +97,12 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }
   },
 
-  updateProfile: async (data: { displayName?: string; avatar?: string }) => {
-    set({ isUpdatingProfile: true });
-
-    try {
-      const res = await axiosInstance.put("/user/profile", data);
-
-      if (res.data.success) {
-        set({
-          authUser: {
-            ...get().authUser!,
-            ...res.data.user,
-          },
-        });
-
-        toast.success(res.data.message || "Profile updated successfully!");
-        return true;
-      } else {
-        toast.error(res.data.error || "Failed to update profile");
-        return false;
-      }
-    } catch (err) {
-      toast.error("Failed to update profile");
-      console.error("Update profile error:", err);
-      return false;
-    } finally {
-      set({ isUpdatingProfile: false });
-    }
-  },
-
   connectSocket: () => {
     const { authUser, socket, isConnected } = get();
     if (!authUser || (socket?.connected && isConnected)) return;
 
     const newSocket = io(
-      import.meta.env.VITE_API_URL || "http://localhost:5000",
+      import.meta.env.VITE_GATEWAY_URL || "http://localhost:3001",
       {
         withCredentials: true,
         transports: ["websocket", "polling"],

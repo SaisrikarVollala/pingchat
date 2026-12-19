@@ -1,0 +1,34 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("INBOX_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/inbox-client"
+}
+
+// Option B: Per-user cursor row locked inside the insert transaction so
+// offsets are allocated and committed strictly in order with zero gaps.
+model UserInboxCursor {
+  userId     String @id @map("user_id")
+  lastOffset Int    @default(0) @map("last_offset")
+
+  @@map("user_inbox_cursor")
+}
+
+model PendingInbox {
+  id             String   @id @default(uuid())
+  userId         String   // User receiving this copy
+  offset         Int      // Strictly monotonic per-user delivery offset
+  chatId         String
+  messageId      String
+  sequenceNumber Int
+  payload        Json
+  createdAt      DateTime @default(now())
+
+  @@unique([userId, messageId])
+  @@unique([userId, offset])
+  @@index([userId, offset(sort: Asc)])
+  @@map("pending_inbox")
+}

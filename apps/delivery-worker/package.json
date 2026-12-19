@@ -5,17 +5,23 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate dev"
   },
   "dependencies": {
-    "@pingchat/db": "workspace:*",
     "@pingchat/proto": "workspace:*",
-    "@pingchat/shared": "workspace:*",
+    "@pingchat/redis": "workspace:*",
+    "@prisma/client": "^5.22.0",
+    "amqplib": "^2.4.3",
     "dotenv": "^16.4.7"
   },
   "devDependencies": {
     "@pingchat/tsconfig": "workspace:*",
+    "@types/amqplib": "^2.2.1",
     "@types/node": "^22.0.0",
+    "prisma": "^5.22.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.0"
   }

@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 import { grpc, loadMessagingPackage } from "@pingchat/proto";
-import { processSendMessage, processUpdateReceipt } from "./service";
+import { processSendMessage } from "./service";
 
 const PORT = process.env.MESSAGING_GRPC_PORT || "50051";
 
@@ -17,7 +17,6 @@ function startGrpcServer() {
         const result = await processSendMessage({
           chatId: input.chatId,
           senderId: input.senderId,
-          clientId: input.clientId,
           clientMessageId: input.clientMessageId,
           type: input.type,
           body: input.body,
@@ -36,30 +35,6 @@ function startGrpcServer() {
           duplicate: false,
           message: null,
           error: error.message || "Failed to process message",
-        });
-      }
-    },
-
-    UpdateReceipt: async (call: any, callback: any) => {
-      try {
-        const input = call.request;
-        await processUpdateReceipt({
-          chatId: input.chatId,
-          userId: input.userId,
-          clientId: input.clientId,
-          kind: input.kind,
-          sequenceNumber: input.sequenceNumber,
-        });
-
-        callback(null, {
-          success: true,
-          error: "",
-        });
-      } catch (error: any) {
-        console.error("UpdateReceipt error:", error);
-        callback(null, {
-          success: false,
-          error: error.message || "Failed to update receipt",
         });
       }
     },

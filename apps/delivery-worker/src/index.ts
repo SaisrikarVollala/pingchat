@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 dotenv.config();
 
+import amqplib from "amqplib";
 import { grpc, loadDeliveryPackage } from "@pingchat/proto";
 import {
   registerGatewayStream,
@@ -8,9 +9,46 @@ import {
   handlePushEvent,
   handleSyncBacklog,
   handleAckDelivery,
+  DeliveryEventPayload,
 } from "./service";
 
 const PORT = process.env.DELIVERY_GRPC_PORT || "50052";
+const RABBITMQ_URL = process.env.RABBITMQ_URL || "amqp://localhost:5672";
+const RABBITMQ_QUEUE = process.env.RABBITMQ_QUEUE || "pingchat.events";
+
+async function startRabbitConsumer() {
+  try {
+    const conn = await amqplib.connect(RABBITMQ_URL);
+    conn.on("error", (err) => {
+      console.error("[delivery-worker] RabbitMQ connection error:", err.message);
+    });
+    conn.on("close", () => {
+      console.warn("[delivery-worker] RabbitMQ connection closed. Reconnecting in 3s...");
+      setTimeout(startRabbitConsumer, 3000);
+    });
+
+    const channel = await conn.createChannel();
+    await channel.assertQueue(RABBITMQ_QUEUE, { durable: true });
+    await channel.prefetch(20);
+
+    console.log(`[delivery-worker] Consuming RabbitMQ queue "${RABBITMQ_QUEUE}"`);
+
+    await channel.consume(RABBITMQ_QUEUE, async (msg) => {
+      if (!msg) return;
+      try {
+        const event = JSON.parse(msg.content.toString()) as DeliveryEventPayload;
+        await handlePushEvent(event);
+        channel.ack(msg);
+      } catch (err) {
+        console.error("[delivery-worker] Failed to process RabbitMQ message:", err);
+        channel.nack(msg, false, false);
+      }
+    });
+  } catch (err: any) {
+    console.error("[delivery-worker] RabbitMQ connect failed. Retrying in 3s...", err.message);
+    setTimeout(startRabbitConsumer, 3000);
+  }
+}
 
 function startGrpcServer() {
   const deliveryPackage = loadDeliveryPackage();
@@ -35,28 +73,10 @@ function startGrpcServer() {
       });
     },
 
-    PushEvent: async (call: any, callback: any) => {
-      try {
-        const result = await handlePushEvent(call.request);
-        callback(null, {
-          success: true,
-          deliveredCount: result.deliveredCount,
-          error: "",
-        });
-      } catch (error: any) {
-        console.error("[delivery-worker] PushEvent error:", error);
-        callback(null, {
-          success: false,
-          deliveredCount: 0,
-          error: error.message || "Failed to push event",
-        });
-      }
-    },
-
     SyncBacklog: async (call: any, callback: any) => {
       try {
-        const { deviceId, lastOffset, limit } = call.request;
-        const result = await handleSyncBacklog(deviceId, lastOffset, limit || 50);
+        const { userId, lastOffset, limit } = call.request;
+        const result = await handleSyncBacklog(userId, lastOffset, limit || 50);
         callback(null, {
           success: true,
           items: result.items,
@@ -76,8 +96,8 @@ function startGrpcServer() {
 
     AckDelivery: async (call: any, callback: any) => {
       try {
-        const { deviceId, offset } = call.request;
-        await handleAckDelivery(deviceId, offset);
+        const { userId, offset } = call.request;
+        await handleAckDelivery(userId, offset);
         callback(null, { success: true, error: "" });
       } catch (error: any) {
         console.error("[delivery-worker] AckDelivery error:", error);
@@ -100,3 +120,4 @@ function startGrpcServer() {
 }
 
 startGrpcServer();
+void startRabbitConsumer();

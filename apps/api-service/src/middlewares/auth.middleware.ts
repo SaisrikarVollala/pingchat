@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
-import { prisma } from "@pingchat/db";
-import { AuthToken } from "@pingchat/shared";
+import { usersPrisma } from "../db/usersPrisma";
+import { AuthToken } from "../validation";
 
 declare global {
   namespace Express {
@@ -30,7 +30,7 @@ export const authenticateToken = async (
 
     const decoded = jwt.verify(token, JWT_SECRET) as AuthToken;
 
-    const user = await prisma.user.findUnique({
+    const user = await usersPrisma.user.findUnique({
       where: { id: decoded._id },
       select: { id: true },
     });
