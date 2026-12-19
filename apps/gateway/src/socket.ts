@@ -124,8 +124,10 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
               // Single Gray Tick returned to client
               ack?.({
                 success: true,
-                message: res.message,
                 duplicate: res.duplicate,
+                messageId: res.messageId,
+                sequenceNumber: res.sequenceNumber,
+                createdAt: res.createdAt,
               });
             }
           }
@@ -158,17 +160,50 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
       }
     });
 
-    // Client ACK after storing message (Deliver -> Ack -> Delete)
-    socket.on("ack:delivery", (payload: { offset: number }, ack?: (res: any) => void) => {
-      if (typeof payload?.offset === "number") {
+    // Client ACK after storing message (Deliver -> Ack -> Delete -> Update Membership)
+    socket.on(
+      "ack:delivery",
+      (
+        payload: {
+          offset: number;
+          chatId?: string;
+          sequenceNumber?: number;
+          lastReadSequenceNumber?: number;
+        },
+        ack?: (res: any) => void
+      ) => {
+        if (typeof payload?.offset !== "number") return;
+
         deliveryClient.AckDelivery(
           { userId, offset: payload.offset },
           (err: any, res: any) => {
-            ack?.({ success: !err && res?.success });
+            if (err || !res?.success) {
+              ack?.({ success: false, error: err?.message || res?.error });
+              return;
+            }
+
+            if (payload.chatId && typeof payload.sequenceNumber === "number") {
+              messagingClient.UpdateMembershipWatermark(
+                {
+                  chatId: payload.chatId,
+                  userId,
+                  lastDeliveredSequenceNumber: payload.sequenceNumber,
+                  lastReadSequenceNumber: payload.lastReadSequenceNumber ?? 0,
+                },
+                (wmErr: any, wmRes: any) => {
+                  ack?.({
+                    success: !wmErr && wmRes?.success,
+                    error: wmErr?.message || wmRes?.error,
+                  });
+                }
+              );
+            } else {
+              ack?.({ success: true });
+            }
           }
         );
       }
-    });
+    );
 
     // Disconnect cleanup
     socket.on("disconnect", async () => {

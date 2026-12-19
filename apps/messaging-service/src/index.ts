@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 import { grpc, loadMessagingPackage } from "@pingchat/proto";
-import { processSendMessage } from "./service";
+import { processSendMessage, updateMembershipWatermark } from "./service";
 
 const PORT = process.env.MESSAGING_GRPC_PORT || "50051";
 
@@ -25,7 +25,9 @@ function startGrpcServer() {
         callback(null, {
           success: true,
           duplicate: result.duplicate,
-          message: result.message,
+          messageId: result.message.id,
+          sequenceNumber: result.message.sequenceNumber,
+          createdAt: result.message.createdAt,
           error: "",
         });
       } catch (error: any) {
@@ -33,8 +35,33 @@ function startGrpcServer() {
         callback(null, {
           success: false,
           duplicate: false,
-          message: null,
+          messageId: "",
+          sequenceNumber: 0,
+          createdAt: "",
           error: error.message || "Failed to process message",
+        });
+      }
+    },
+
+    UpdateMembershipWatermark: async (call: any, callback: any) => {
+      try {
+        const input = call.request;
+        await updateMembershipWatermark({
+          chatId: input.chatId,
+          userId: input.userId,
+          lastDeliveredSequenceNumber: input.lastDeliveredSequenceNumber,
+          lastReadSequenceNumber: input.lastReadSequenceNumber,
+        });
+
+        callback(null, {
+          success: true,
+          error: "",
+        });
+      } catch (error: any) {
+        console.error("UpdateMembershipWatermark error:", error);
+        callback(null, {
+          success: false,
+          error: error.message || "Failed to update membership watermark",
         });
       }
     },

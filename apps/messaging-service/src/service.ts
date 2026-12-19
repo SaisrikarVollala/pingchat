@@ -1,5 +1,5 @@
 import { redis, redisKeys, redisTtl } from "@pingchat/redis";
-import { getSingleChatShard } from "@pingchat/chat-db";
+import { chatDb } from "@pingchat/chat-db";
 
 export type MessageType = "text" | "image" | "gif";
 
@@ -11,16 +11,35 @@ export interface SendMessageInput {
   body: string;
 }
 
-let chatDbInstance: ReturnType<typeof getSingleChatShard> | null = null;
-function getChatDb() {
-  if (!chatDbInstance) {
-    chatDbInstance = getSingleChatShard();
+export interface UpdateMembershipWatermarkInput {
+  chatId: string;
+  userId: string;
+  lastDeliveredSequenceNumber?: number;
+  lastReadSequenceNumber?: number;
+}
+
+/**
+ * Monotonically advances a member's delivered/read sequence watermarks.
+ * Uses GREATEST(...) so out-of-order ACKs never regress a watermark.
+ */
+export async function updateMembershipWatermark(input: UpdateMembershipWatermarkInput) {
+  const delivered = input.lastDeliveredSequenceNumber ?? 0;
+  const read = input.lastReadSequenceNumber ?? 0;
+
+  if (delivered <= 0 && read <= 0) {
+    return;
   }
-  return chatDbInstance;
+
+  await chatDb.$executeRaw`
+    UPDATE "memberships"
+    SET
+      "lastDeliveredSequenceNumber" = GREATEST("lastDeliveredSequenceNumber", ${delivered}),
+      "lastReadSequenceNumber" = GREATEST("lastReadSequenceNumber", ${read})
+    WHERE "chatId" = ${input.chatId} AND "userId" = ${input.userId}
+  `;
 }
 
 export async function processSendMessage(input: SendMessageInput) {
-  const chatDb = getChatDb();
   const idempotencyKey = redisKeys.idempotency(input.chatId, input.senderId, input.clientMessageId);
   const claimed = await redis.set(idempotencyKey, "pending", "EX", redisTtl.idempotencySeconds, "NX");
 

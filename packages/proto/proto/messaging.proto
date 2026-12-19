@@ -4,6 +4,7 @@ package messaging;
 
 service MessagingService {
   rpc SendMessage (SendMessageRequest) returns (SendMessageResponse);
+  rpc UpdateMembershipWatermark (UpdateMembershipWatermarkRequest) returns (UpdateMembershipWatermarkResponse);
 }
 
 message SendMessageRequest {
@@ -14,20 +15,23 @@ message SendMessageRequest {
   string body = 5;
 }
 
-message MessageData {
-  string id = 1;
-  string chatId = 2;
-  string senderId = 3;
-  string clientMessageId = 4;
-  int32 sequenceNumber = 5;
-  string type = 6;
-  string body = 7;
-  string createdAt = 8;
-}
-
 message SendMessageResponse {
   bool success = 1;
   bool duplicate = 2;
-  MessageData message = 3;
-  string error = 4;
+  string messageId = 3;
+  int32 sequenceNumber = 4;
+  string createdAt = 5;
+  string error = 6;
+}
+
+message UpdateMembershipWatermarkRequest {
+  string chatId = 1;
+  string userId = 2;
+  int32 lastDeliveredSequenceNumber = 3;
+  int32 lastReadSequenceNumber = 4;
+}
+
+message UpdateMembershipWatermarkResponse {
+  bool success = 1;
+  string error = 2;
 }

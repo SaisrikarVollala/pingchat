@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
 import { lookupUsersPresence } from "@pingchat/redis";
-import { getChatShard, getAllChatShards } from "@pingchat/chat-db";
+import { chatDb } from "@pingchat/chat-db";
 import {
   createDirectChatSchema,
   createGroupChatSchema,
@@ -17,34 +17,24 @@ function buildDirectKey(a: string, b: string) {
 export async function getChats(req: Request, res: Response) {
   try {
     const userId = req.auth._id;
-    const shards = getAllChatShards();
-
-    const shardResults = await Promise.all(
-      shards.map((chatDb) =>
-        chatDb.membership.findMany({
-          where: { userId },
+    const memberships = await chatDb.membership.findMany({
+      where: { userId },
+      include: {
+        chat: {
           include: {
-            chat: {
-              include: {
-                memberships: {
-                  where: { userId: { not: userId } },
-                  select: { userId: true },
-                },
-                messages: {
-                  orderBy: { sequenceNumber: "desc" },
-                  take: 1,
-                },
-              },
+            memberships: {
+              where: { userId: { not: userId } },
+              select: { userId: true },
+            },
+            messages: {
+              orderBy: { sequenceNumber: "desc" },
+              take: 1,
             },
           },
-          orderBy: { chat: { updatedAt: "desc" } },
-        })
-      )
-    );
-
-    const memberships = shardResults
-      .flat()
-      .sort((a, b) => b.chat.updatedAt.getTime() - a.chat.updatedAt.getTime());
+        },
+      },
+      orderBy: { chat: { updatedAt: "desc" } },
+    });
 
     // Hydrate user profiles from the separated Users DB
     const otherUserIds = [
@@ -141,17 +131,11 @@ export async function createChat(req: Request, res: Response) {
 
     const directKey = buildDirectKey(req.auth._id, peer.id);
 
-    const existingMatches = await Promise.all(
-      getAllChatShards().map((chatDb) =>
-        chatDb.chat.findUnique({ where: { directKey } })
-      )
-    );
-    let chat = existingMatches.find((c) => c !== null) ?? null;
+    let chat = await chatDb.chat.findUnique({ where: { directKey } });
     let created = false;
 
     if (!chat) {
       const chatId = randomUUID();
-      const chatDb = getChatShard(chatId);
       chat = await chatDb.$transaction(async (tx) => {
         return tx.chat.create({
           data: {
@@ -190,7 +174,6 @@ export async function createGroup(req: Request, res: Response) {
     const { name, memberIds } = createGroupChatSchema.parse(req.body);
     const uniqueMembers = [...new Set([req.auth._id, ...memberIds])];
     const chatId = randomUUID();
-    const chatDb = getChatShard(chatId);
 
     const chat = await chatDb.chat.create({
       data: {
@@ -215,7 +198,6 @@ export async function getMessages(req: Request, res: Response) {
   try {
     const { chatId } = chatIdParamSchema.parse(req.params);
     const { before, after, limit } = historyQuerySchema.parse(req.query);
-    const chatDb = getChatShard(chatId);
 
     const whereClause: any = { chatId };
     if (before) whereClause.sequenceNumber = { lt: before };

@@ -1,5 +1,5 @@
 import amqplib, { ConfirmChannel, ChannelModel } from "amqplib";
-import { getSingleChatShard } from "@pingchat/chat-db";
+import { chatDb } from "@pingchat/chat-db";
 
 const RABBITMQ_URL = process.env.RABBITMQ_URL || "amqp://localhost:5672";
 const RABBITMQ_QUEUE = process.env.RABBITMQ_QUEUE || "pingchat.events";
@@ -12,7 +12,6 @@ export function startRelayWorker() {
   let stopped = false;
   let connection: ChannelModel | null = null;
   let channel: ConfirmChannel | null = null;
-  const chatDb = getSingleChatShard();
 
   async function ensureChannel(): Promise<ConfirmChannel> {
     if (channel) return channel;

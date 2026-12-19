@@ -47,3 +47,7 @@ coverage/
 .eslintcache
 .temp/
 tmp/
+
+# Generated Prisma clients
+apps/api-service/src/generated/
+apps/delivery-worker/src/generated/

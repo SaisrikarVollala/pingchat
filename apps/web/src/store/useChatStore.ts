@@ -28,7 +28,13 @@ interface GatewayMessage {
 
 type AckResponse =
   | { success: false; error: string }
-  | { success: true; message: GatewayMessage; duplicate?: boolean };
+  | {
+      success: true;
+      duplicate?: boolean;
+      messageId: string;
+      sequenceNumber: number;
+      createdAt: string;
+    };
 
 export interface Chat {
   _id: string;
@@ -226,13 +232,18 @@ export const useChatStore = create<TChatStore>((set, get) => ({
           return;
         }
 
-        const serverMessage = normalizeGatewayMessage(response.message);
-
         set((s) => ({
           messages: {
             ...s.messages,
             [chatId]: (s.messages[chatId] || []).map((m) =>
-              m._id === tempId ? serverMessage : m
+              m._id === tempId
+                ? {
+                    ...m,
+                    _id: response.messageId,
+                    sequenceNumber: response.sequenceNumber,
+                    createdAt: response.createdAt,
+                  }
+                : m
             ),
           },
           chats: s.chats
@@ -240,17 +251,15 @@ export const useChatStore = create<TChatStore>((set, get) => ({
               c._id === chatId
                 ? {
                     ...c,
-                    lastSequenceNumber: serverMessage.sequenceNumber,
-                    lastMessage: {
-                      content: serverMessage.content,
-                      body: serverMessage.body,
-                      sequenceNumber: serverMessage.sequenceNumber,
-                      createdAt: serverMessage.createdAt,
-                      senderId: serverMessage.senderId,
-                      deliveredAt: null,
-                      readAt: null,
-                    },
-                    updatedAt: serverMessage.createdAt,
+                    lastSequenceNumber: response.sequenceNumber,
+                    lastMessage: c.lastMessage
+                      ? {
+                          ...c.lastMessage,
+                          sequenceNumber: response.sequenceNumber,
+                          createdAt: response.createdAt,
+                        }
+                      : null,
+                    updatedAt: response.createdAt,
                   }
                 : c
             )
