@@ -12,6 +12,9 @@ service DeliveryService {
 
   // Client user acknowledges delivery (Deliver -> Ack -> Delete)
   rpc AckDelivery (AckDeliveryRequest) returns (AckDeliveryResponse);
+
+  // Publish ephemeral real-time event (e.g. watermark.updated) without writing to PendingInbox
+  rpc PublishEvent (PublishEventRequest) returns (PublishEventResponse);
 }
 
 message GatewaySubscribeRequest {
@@ -55,6 +58,20 @@ message AckDeliveryRequest {
 }
 
 message AckDeliveryResponse {
+  bool success = 1;
+  string error = 2;
+}
+
+message PublishEventRequest {
+  string eventType = 1;
+  string chatId = 2;
+  int32 sequenceNumber = 3;
+  repeated string recipientUserIds = 4;
+  string excludeUserId = 5;
+  string payloadJson = 6;
+}
+
+message PublishEventResponse {
   bool success = 1;
   string error = 2;
 }

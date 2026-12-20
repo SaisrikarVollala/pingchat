@@ -22,12 +22,14 @@ export interface UpdateMembershipWatermarkInput {
  * Monotonically advances a member's delivered/read sequence watermarks.
  * Uses GREATEST(...) so out-of-order ACKs never regress a watermark.
  */
-export async function updateMembershipWatermark(input: UpdateMembershipWatermarkInput) {
+export async function updateMembershipWatermark(
+  input: UpdateMembershipWatermarkInput
+): Promise<string[]> {
   const delivered = input.lastDeliveredSequenceNumber ?? 0;
   const read = input.lastReadSequenceNumber ?? 0;
 
   if (delivered <= 0 && read <= 0) {
-    return;
+    return [];
   }
 
   await chatDb.$executeRaw`
@@ -37,6 +39,16 @@ export async function updateMembershipWatermark(input: UpdateMembershipWatermark
       "lastReadSequenceNumber" = GREATEST("lastReadSequenceNumber", ${read})
     WHERE "chatId" = ${input.chatId} AND "userId" = ${input.userId}
   `;
+
+  const otherMembers = await chatDb.membership.findMany({
+    where: {
+      chatId: input.chatId,
+      userId: { not: input.userId },
+    },
+    select: { userId: true },
+  });
+
+  return otherMembers.map((m) => m.userId);
 }
 
 export async function processSendMessage(input: SendMessageInput) {

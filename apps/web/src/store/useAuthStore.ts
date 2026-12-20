@@ -1,9 +1,22 @@
 import { create } from "zustand";
+import axios from "axios";
 import axiosInstance from "../lib/axios.config";
 import { toast } from "react-hot-toast";
 import { io, Socket } from "socket.io-client";
 import { useChatStore } from "./useChatStore";
+import { useSearchStore } from "./useSearchStore";
 import type { TLoginForm, TRegisterForm, TAuth } from "../lib/auth.validation";
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data as
+      | { message?: string; error?: string }
+      | undefined;
+    if (data?.message) return data.message;
+    if (data?.error) return data.error;
+  }
+  return fallback;
+}
 
 interface AuthStore {
   authUser: TAuth | null;
@@ -56,11 +69,10 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         await get().checkAuth();
         return true;
       }
-      toast.error(res.message || "Failed");
+      toast.error(res.message || "Sign up failed");
       return false;
     } catch (err) {
-      toast.error("Sign up failed");
-      console.error(err);
+      toast.error(extractErrorMessage(err, "Sign up failed"));
       return false;
     } finally {
       set({ isSigningUp: false });
@@ -78,8 +90,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         toast.error(res.message || "Login failed");
       }
     } catch (err) {
-      toast.error("Login failed");
-      console.error(err);
+      toast.error(extractErrorMessage(err, "Login failed"));
     } finally {
       set({ isLoggingIn: false });
     }
@@ -91,15 +102,16 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       set({ authUser: null, isAuthenticated: false });
       get().disconnectSocket();
       useChatStore.getState().reset();
+      useSearchStore.getState().reset();
       toast.success("Logged out");
-    } catch {
-      toast.error("Logout failed");
+    } catch (err) {
+      toast.error(extractErrorMessage(err, "Logout failed"));
     }
   },
 
   connectSocket: () => {
-    const { authUser, socket, isConnected } = get();
-    if (!authUser || (socket?.connected && isConnected)) return;
+    const { authUser, socket } = get();
+    if (!authUser || socket) return;
 
     const newSocket = io(
       import.meta.env.VITE_GATEWAY_URL || "http://localhost:3001",
@@ -114,14 +126,23 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       useChatStore.getState().initSocket();
     });
 
-    newSocket.on("disconnect", () => set({ isConnected: false }));
+    newSocket.on("disconnect", () => {
+      set({ isConnected: false });
+    });
+
+    newSocket.on("connect_error", () => {
+      set({ isConnected: false });
+    });
 
     set({ socket: newSocket });
   },
 
   disconnectSocket: () => {
     const { socket } = get();
-    socket?.disconnect();
+    if (socket) {
+      socket.removeAllListeners();
+      socket.disconnect();
+    }
     set({ socket: null, isConnected: false });
   },
 }));

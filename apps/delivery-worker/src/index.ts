@@ -103,6 +103,25 @@ function startGrpcServer() {
         callback(null, { success: false, error: error.message || "Failed to ack delivery" });
       }
     },
+
+    PublishEvent: async (call: any, callback: any) => {
+      try {
+        const req = call.request;
+        await handlePushEvent({
+          eventType: req.eventType,
+          chatId: req.chatId,
+          aggregateId: "",
+          sequenceNumber: req.sequenceNumber || 0,
+          recipientUserIds: req.recipientUserIds || [],
+          excludeUserId: req.excludeUserId || "",
+          payloadJson: req.payloadJson || "{}",
+        });
+        callback(null, { success: true, error: "" });
+      } catch (error: any) {
+        console.error("[delivery-worker] PublishEvent error:", error);
+        callback(null, { success: false, error: error.message || "Failed to publish event" });
+      }
+    },
   });
 
   server.bindAsync(

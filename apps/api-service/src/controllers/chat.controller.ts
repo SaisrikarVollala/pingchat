@@ -1,6 +1,5 @@
 import { randomUUID } from "crypto";
 import { Request, Response } from "express";
-import { lookupUsersPresence } from "@pingchat/redis";
 import { chatDb } from "@pingchat/chat-db";
 import {
   createDirectChatSchema,
@@ -24,7 +23,11 @@ export async function getChats(req: Request, res: Response) {
           include: {
             memberships: {
               where: { userId: { not: userId } },
-              select: { userId: true },
+              select: {
+                userId: true,
+                lastDeliveredSequenceNumber: true,
+                lastReadSequenceNumber: true,
+              },
             },
             messages: {
               orderBy: { sequenceNumber: "desc" },
@@ -52,12 +55,6 @@ export async function getChats(req: Request, res: Response) {
         : [];
     const userMap = new Map(users.map((u) => [u.id, u]));
 
-    const peerIds = memberships
-      .filter((m) => m.chat.type === "direct" && m.chat.memberships[0])
-      .map((m) => m.chat.memberships[0].userId);
-    const onlinePresences = await lookupUsersPresence(peerIds);
-    const onlineSet = new Set(onlinePresences.map((p) => p.userId));
-
     const chats = memberships.map((m) => {
       const chat = m.chat;
       const lastMsg = chat.messages[0] || null;
@@ -68,12 +65,26 @@ export async function getChats(req: Request, res: Response) {
       const peer = peerMember ? userMap.get(peerMember.userId) ?? null : null;
       const lastRead = m.lastReadSequenceNumber;
       const participants = chat.memberships
-        .map((cm) => userMap.get(cm.userId))
-        .filter((u): u is { id: string; username: string } => Boolean(u))
-        .map((u) => ({
-          _id: u.id,
-          username: u.username,
-        }));
+        .map((cm) => {
+          const u = userMap.get(cm.userId);
+          if (!u) return null;
+          return {
+            _id: u.id,
+            username: u.username,
+            lastDeliveredSequenceNumber: cm.lastDeliveredSequenceNumber,
+            lastReadSequenceNumber: cm.lastReadSequenceNumber,
+          };
+        })
+        .filter((u): u is NonNullable<typeof u> => Boolean(u));
+
+      const minOtherDelivered =
+        chat.memberships.length > 0
+          ? Math.min(...chat.memberships.map((cm) => cm.lastDeliveredSequenceNumber))
+          : 0;
+      const minOtherRead =
+        chat.memberships.length > 0
+          ? Math.min(...chat.memberships.map((cm) => cm.lastReadSequenceNumber))
+          : 0;
 
       return {
         _id: chat.id,
@@ -83,8 +94,9 @@ export async function getChats(req: Request, res: Response) {
         memberCount: chat.memberCount,
         lastSequenceNumber: chat.lastSequenceNumber,
         lastReadSequenceNumber: lastRead,
+        otherLastDeliveredSequenceNumber: minOtherDelivered,
+        otherLastReadSequenceNumber: minOtherRead,
         unreadCount: Math.max(0, chat.lastSequenceNumber - lastRead),
-        isOnline: peer ? onlineSet.has(peer.id) : false,
         participants,
         peer: peer
           ? {
@@ -131,7 +143,22 @@ export async function createChat(req: Request, res: Response) {
 
     const directKey = buildDirectKey(req.auth._id, peer.id);
 
-    let chat = await chatDb.chat.findUnique({ where: { directKey } });
+    let chat = await chatDb.chat.findUnique({
+      where: { directKey },
+      include: {
+        memberships: {
+          select: {
+            userId: true,
+            lastDeliveredSequenceNumber: true,
+            lastReadSequenceNumber: true,
+          },
+        },
+        messages: {
+          orderBy: { sequenceNumber: "desc" },
+          take: 1,
+        },
+      },
+    });
     let created = false;
 
     if (!chat) {
@@ -148,20 +175,66 @@ export async function createChat(req: Request, res: Response) {
               create: [{ userId: req.auth._id }, { userId: peer.id }],
             },
           },
+          include: {
+            memberships: {
+              select: {
+                userId: true,
+                lastDeliveredSequenceNumber: true,
+                lastReadSequenceNumber: true,
+              },
+            },
+            messages: {
+              orderBy: { sequenceNumber: "desc" },
+              take: 1,
+            },
+          },
         });
       });
       created = true;
     }
+
+    const myMembership = chat.memberships.find((m) => m.userId === req.auth._id);
+    const peerMembership = chat.memberships.find((m) => m.userId === peer.id);
+    const lastMsg = chat.messages[0] || null;
+    const lastRead = myMembership?.lastReadSequenceNumber ?? 0;
 
     return res.status(created ? 201 : 200).json({
       success: true,
       chat: {
         _id: chat.id,
         type: chat.type,
+        name: chat.name,
+        avatarUrl: chat.avatarUrl,
+        memberCount: chat.memberCount,
+        lastSequenceNumber: chat.lastSequenceNumber,
+        lastReadSequenceNumber: lastRead,
+        otherLastDeliveredSequenceNumber: peerMembership?.lastDeliveredSequenceNumber ?? 0,
+        otherLastReadSequenceNumber: peerMembership?.lastReadSequenceNumber ?? 0,
+        unreadCount: Math.max(0, chat.lastSequenceNumber - lastRead),
+        participants: [
+          {
+            _id: peer.id,
+            username: peer.username,
+            lastDeliveredSequenceNumber: peerMembership?.lastDeliveredSequenceNumber ?? 0,
+            lastReadSequenceNumber: peerMembership?.lastReadSequenceNumber ?? 0,
+          },
+        ],
         peer: {
           _id: peer.id,
           username: peer.username,
         },
+        lastMessage: lastMsg
+          ? {
+              messageId: lastMsg.id,
+              senderId: lastMsg.senderId,
+              type: lastMsg.type,
+              body: lastMsg.body,
+              content: lastMsg.body,
+              sequenceNumber: lastMsg.sequenceNumber,
+              createdAt: lastMsg.createdAt.toISOString(),
+            }
+          : null,
+        updatedAt: chat.updatedAt.toISOString(),
       },
     });
   } catch (error: any) {
@@ -172,7 +245,28 @@ export async function createChat(req: Request, res: Response) {
 export async function createGroup(req: Request, res: Response) {
   try {
     const { name, memberIds } = createGroupChatSchema.parse(req.body);
-    const uniqueMembers = [...new Set([req.auth._id, ...memberIds])];
+    const otherMemberIds = [...new Set(memberIds.filter((id) => id !== req.auth._id))];
+
+    if (otherMemberIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "Select at least one other user to create a group",
+      });
+    }
+
+    const validUsers = await usersPrisma.user.findMany({
+      where: { id: { in: otherMemberIds } },
+      select: { id: true, username: true },
+    });
+
+    if (validUsers.length !== otherMemberIds.length) {
+      return res.status(400).json({
+        success: false,
+        error: "One or more selected users do not exist",
+      });
+    }
+
+    const uniqueMembers = [req.auth._id, ...otherMemberIds];
     const chatId = randomUUID();
 
     const chat = await chatDb.chat.create({
@@ -188,7 +282,32 @@ export async function createGroup(req: Request, res: Response) {
       },
     });
 
-    return res.status(201).json({ success: true, chat });
+    const participants = validUsers.map((u) => ({
+      _id: u.id,
+      username: u.username,
+      lastDeliveredSequenceNumber: 0,
+      lastReadSequenceNumber: 0,
+    }));
+
+    return res.status(201).json({
+      success: true,
+      chat: {
+        _id: chat.id,
+        type: chat.type,
+        name: chat.name,
+        avatarUrl: chat.avatarUrl,
+        memberCount: chat.memberCount,
+        lastSequenceNumber: chat.lastSequenceNumber,
+        lastReadSequenceNumber: 0,
+        otherLastDeliveredSequenceNumber: 0,
+        otherLastReadSequenceNumber: 0,
+        unreadCount: 0,
+        participants,
+        peer: null,
+        lastMessage: null,
+        updatedAt: chat.updatedAt.toISOString(),
+      },
+    });
   } catch (error: any) {
     return res.status(400).json({ success: false, error: error.message });
   }
@@ -199,19 +318,33 @@ export async function getMessages(req: Request, res: Response) {
     const { chatId } = chatIdParamSchema.parse(req.params);
     const { before, after, limit } = historyQuerySchema.parse(req.query);
 
+    const membership = await chatDb.membership.findUnique({
+      where: {
+        chatId_userId: {
+          chatId,
+          userId: req.auth._id,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!membership) {
+      return res.status(403).json({ success: false, error: "Not a member of this chat" });
+    }
+
     const whereClause: any = { chatId };
     if (before) whereClause.sequenceNumber = { lt: before };
-    if (after) whereClause.sequenceNumber = { gt: after };
+    if (after !== undefined) whereClause.sequenceNumber = { gt: after };
 
     const messages = await chatDb.message.findMany({
       where: whereClause,
-      orderBy: { sequenceNumber: after ? "asc" : "desc" },
+      orderBy: { sequenceNumber: after !== undefined ? "asc" : "desc" },
       take: limit + 1,
     });
 
     const hasMore = messages.length > limit;
     const page = messages.slice(0, limit);
-    if (!after) page.reverse();
+    if (after === undefined) page.reverse();
 
     return res.json({
       success: true,
@@ -233,20 +366,53 @@ export async function getMessages(req: Request, res: Response) {
   }
 }
 
-export async function findUsers(req: Request, res: Response) {
+export async function listUsers(req: Request, res: Response) {
   try {
-    const { username } = req.body;
-    if (!username || typeof username !== "string") {
-      return res.status(400).json({ success: false, message: "Search query required" });
-    }
+    const query = typeof req.query.q === "string" ? req.query.q.trim() : "";
 
     const users = await usersPrisma.user.findMany({
       where: {
-        username: { startsWith: username.trim(), mode: "insensitive" },
         id: { not: req.auth._id },
+        ...(query
+          ? {
+              username: { contains: query, mode: "insensitive" as const },
+            }
+          : {}),
       },
       select: { id: true, username: true },
-      take: 10,
+      orderBy: { username: "asc" },
+    });
+
+    return res.json({
+      success: true,
+      users: users.map((u) => ({
+        _id: u.id,
+        username: u.username,
+      })),
+      count: users.length,
+    });
+  } catch (error: any) {
+    return res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+export async function findUsers(req: Request, res: Response) {
+  try {
+    const rawUsername = req.body?.username;
+    const username = typeof rawUsername === "string" ? rawUsername.trim() : "";
+
+    const users = await usersPrisma.user.findMany({
+      where: {
+        id: { not: req.auth._id },
+        ...(username
+          ? {
+              username: { startsWith: username, mode: "insensitive" as const },
+            }
+          : {}),
+      },
+      select: { id: true, username: true },
+      orderBy: { username: "asc" },
+      take: username ? 20 : 100,
     });
 
     return res.json({

@@ -102,7 +102,6 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
       gatewayId,
       socketId: socket.id,
     });
-    socket.broadcast.emit("user:online", userId);
 
     // Inbound Message: Forward to messaging-service via gRPC
     socket.on("message:send", (payload: unknown, ack?: (res: any) => void) => {
@@ -191,8 +190,33 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
                   lastReadSequenceNumber: payload.lastReadSequenceNumber ?? 0,
                 },
                 (wmErr: any, wmRes: any) => {
+                  const ok = !wmErr && Boolean(wmRes?.success);
+                  if (ok && Array.isArray(wmRes.recipientUserIds) && wmRes.recipientUserIds.length > 0) {
+                    const lastDelivered = payload.sequenceNumber ?? 0;
+                    const lastRead = payload.lastReadSequenceNumber ?? 0;
+                    deliveryClient.PublishEvent(
+                      {
+                        eventType: "watermark.updated",
+                        chatId: payload.chatId,
+                        sequenceNumber: Math.max(lastDelivered, lastRead),
+                        recipientUserIds: wmRes.recipientUserIds,
+                        excludeUserId: userId,
+                        payloadJson: JSON.stringify({
+                          chatId: payload.chatId,
+                          userId,
+                          lastDeliveredSequenceNumber: lastDelivered,
+                          lastReadSequenceNumber: lastRead,
+                        }),
+                      },
+                      (pubErr: any) => {
+                        if (pubErr) {
+                          console.error("[gateway] PublishEvent watermark error:", pubErr?.message);
+                        }
+                      }
+                    );
+                  }
                   ack?.({
-                    success: !wmErr && wmRes?.success,
+                    success: ok,
                     error: wmErr?.message || wmRes?.error,
                   });
                 }
@@ -208,10 +232,7 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
     // Disconnect cleanup
     socket.on("disconnect", async () => {
       try {
-        const removed = await unregisterUserPresence(userId, socket.id);
-        if (removed) {
-          socket.broadcast.emit("user:offline", userId);
-        }
+        await unregisterUserPresence(userId, socket.id);
       } catch (err) {
         console.error("[gateway] Disconnect presence cleanup failed:", err);
       }

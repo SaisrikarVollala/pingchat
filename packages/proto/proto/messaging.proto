@@ -34,4 +34,5 @@ message UpdateMembershipWatermarkRequest {
 message UpdateMembershipWatermarkResponse {
   bool success = 1;
   string error = 2;
+  repeated string recipientUserIds = 3;
 }

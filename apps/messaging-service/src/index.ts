@@ -45,7 +45,7 @@ function startGrpcServer() {
     UpdateMembershipWatermark: async (call: any, callback: any) => {
       try {
         const input = call.request;
-        await updateMembershipWatermark({
+        const recipientUserIds = await updateMembershipWatermark({
           chatId: input.chatId,
           userId: input.userId,
           lastDeliveredSequenceNumber: input.lastDeliveredSequenceNumber,
@@ -55,6 +55,7 @@ function startGrpcServer() {
         callback(null, {
           success: true,
           error: "",
+          recipientUserIds,
         });
       } catch (error: any) {
         console.error("UpdateMembershipWatermark error:", error);

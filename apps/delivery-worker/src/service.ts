@@ -32,38 +32,13 @@ export async function handlePushEvent(req: DeliveryEventPayload) {
     (uid) => !req.excludeUserId || uid !== req.excludeUserId
   );
 
-  // 1. Look up all active user presences from Redis routing directory
-  const activePresences = await lookupUsersPresence(targetUserIds);
+  // 1. Write to Per-User Pending Inbox FIRST (for message.created) so each user gets their real offset.
+  // Skip ephemeral real-time events (e.g. watermark.updated) — Postgres memberships holds source of truth.
+  const userOffsets = new Map<string, number>();
 
-  for (const presence of activePresences) {
-    // 2. Check if the gateway holding this user's socket is alive (via Gateway TTL Lease)
-    const alive = await isGatewayAlive(presence.gatewayId);
-    const stream = gatewayStreams.get(presence.gatewayId);
-
-    if (alive && stream) {
-      // 3. Push real-time event directly down the gRPC server stream to that Gateway
-      try {
-        stream.write({
-          type: req.eventType,
-          chatId: req.chatId,
-          sequenceNumber: req.sequenceNumber,
-          targetSocketId: presence.socketId,
-          targetUserId: presence.userId,
-          payloadJson: req.payloadJson,
-        });
-        deliveredCount++;
-      } catch (err) {
-        console.error(`[delivery-worker] Push to gateway ${presence.gatewayId} failed:`, err);
-      }
-    }
-  }
-
-  // 4. Per-User Pending Inbox write for offline or catch-up delivery
-  // Option B: Lock per-user cursor row via atomic upsert inside a transaction
-  // so offsets are allocated and committed strictly in order with zero gaps.
-  try {
+  if (req.eventType === "message.created") {
     for (const userId of targetUserIds) {
-      await inboxPrisma.$transaction(async (tx) => {
+      const assignedOffset = await inboxPrisma.$transaction(async (tx) => {
         const [{ last_offset }] = await tx.$queryRaw<
           Array<{ last_offset: number }>
         >`
@@ -84,10 +59,44 @@ export async function handlePushEvent(req: DeliveryEventPayload) {
             payload,
           },
         });
+
+        return last_offset;
       });
+
+      userOffsets.set(userId, assignedOffset);
     }
-  } catch (error) {
-    console.error("[delivery-worker] Error writing to pending inbox:", error);
+  }
+
+  // 2. Look up all active user presences from Redis routing directory
+  const activePresences = await lookupUsersPresence(targetUserIds);
+
+  for (const presence of activePresences) {
+    // 3. Check if the gateway holding this user's socket is alive (via Gateway TTL Lease)
+    const alive = await isGatewayAlive(presence.gatewayId);
+    const stream = gatewayStreams.get(presence.gatewayId);
+
+    if (alive && stream) {
+      // 4. Push real-time event with that user's assigned PendingInbox offset
+      const offset = userOffsets.get(presence.userId);
+      const eventPayloadJson =
+        offset !== undefined
+          ? JSON.stringify({ ...payload, offset })
+          : req.payloadJson;
+
+      try {
+        stream.write({
+          type: req.eventType,
+          chatId: req.chatId,
+          sequenceNumber: req.sequenceNumber,
+          targetSocketId: presence.socketId,
+          targetUserId: presence.userId,
+          payloadJson: eventPayloadJson,
+        });
+        deliveredCount++;
+      } catch (err) {
+        console.error(`[delivery-worker] Push to gateway ${presence.gatewayId} failed:`, err);
+      }
+    }
   }
 
   return { deliveredCount };

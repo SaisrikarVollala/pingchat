@@ -4,7 +4,14 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 
 import { handleRegister, handleLogin, handleLogout, checkAuth } from "./controllers/auth.controller";
-import { getChats, createChat, createGroup, getMessages, findUsers } from "./controllers/chat.controller";
+import {
+  getChats,
+  createChat,
+  createGroup,
+  getMessages,
+  findUsers,
+  listUsers,
+} from "./controllers/chat.controller";
 import { authenticateToken } from "./middlewares/auth.middleware";
 
 const app = express();
@@ -33,6 +40,7 @@ app.get("/api/chats", authenticateToken, getChats);
 app.post("/api/chat/User", authenticateToken, createChat);
 app.post("/api/chats/group", authenticateToken, createGroup);
 app.get("/api/chats/:chatId/messages", authenticateToken, getMessages);
+app.get("/api/users", authenticateToken, listUsers);
 app.post("/api/users/search", authenticateToken, findUsers);
 
 app.get("/", (req, res) => {

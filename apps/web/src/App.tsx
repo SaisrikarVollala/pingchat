@@ -7,7 +7,6 @@ import { Toaster } from "react-hot-toast";
 import HomePage from "./pages/HomePage";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
-import ProfilePage from "./pages/ProfilePage";
 
 const App = () => {
   const {
@@ -20,13 +19,13 @@ const App = () => {
   } = useAuthStore();
 
   useEffect(() => {
-    checkAuth();
+    void checkAuth();
   }, [checkAuth]);
 
   useEffect(() => {
     if (isAuthenticated && authUser) connectSocket();
     else disconnectSocket();
-  }, [isAuthenticated, authUser]);
+  }, [isAuthenticated, authUser, connectSocket, disconnectSocket]);
 
   if (isCheckingAuth) {
     return (
@@ -51,10 +50,7 @@ const App = () => {
           path="/register"
           element={isAuthenticated ? <Navigate to="/" /> : <Register />}
         />
-        <Route
-          path="/profile"
-          element={isAuthenticated ? <ProfilePage /> : <Navigate to="/login" />}
-        />
+        <Route path="*" element={<Navigate to={isAuthenticated ? "/" : "/login"} />} />
       </Routes>
       <Toaster position="top-center" />
     </>
