@@ -14,13 +14,14 @@
     "@pingchat/chat-db": "workspace:*",
     "@pingchat/redis": "workspace:*",
     "@prisma/client": "^5.22.0",
-    "zod": "^3.23.8",
+    "@supabase/supabase-js": "^2.120.1",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "jsonwebtoken": "^9.0.2"
+    "jsonwebtoken": "^9.0.2",
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@pingchat/tsconfig": "workspace:*",

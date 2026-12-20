@@ -12,7 +12,13 @@ import { sendMessageSchema, syncSchema } from "./validation";
 
 const MESSAGING_TARGET = process.env.MESSAGING_GRPC_TARGET || "localhost:50051";
 const DELIVERY_TARGET = process.env.DELIVERY_GRPC_TARGET || "localhost:50052";
-const JWT_SECRET = process.env.JWT_SECRET || "default_jwt_secret";
+const GATEWAY_HOST = process.env.GATEWAY_HOST || "localhost";
+const GATEWAY_PORT = Number(process.env.GATEWAY_PORT || 3001);
+const rawJwtSecret = process.env.JWT_SECRET;
+if (!rawJwtSecret) {
+  throw new Error("JWT_SECRET environment variable is required");
+}
+const JWT_SECRET: string = rawJwtSecret;
 
 // Load gRPC clients
 const messagingPackage = loadMessagingPackage();
@@ -31,9 +37,9 @@ const deliveryClient = new deliveryPackage.DeliveryService(
 export async function setupGatewaySocket(io: Server, gatewayId: string) {
   // 1. Gateway Lease: Periodically renew short-TTL lease in Redis
   const leaseInterval = setInterval(() => {
-    void renewGatewayLease(gatewayId, "localhost", 3000);
+    void renewGatewayLease(gatewayId, GATEWAY_HOST, GATEWAY_PORT);
   }, 5000);
-  await renewGatewayLease(gatewayId, "localhost", 3000);
+  await renewGatewayLease(gatewayId, GATEWAY_HOST, GATEWAY_PORT);
 
   // 2. Subscribe to Delivery Worker via gRPC server stream
   function connectDeliveryStream() {

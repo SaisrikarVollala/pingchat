@@ -6,7 +6,10 @@ import {
   createGroupChatSchema,
   chatIdParamSchema,
   historyQuerySchema,
+  presignUploadSchema,
+  signDownloadSchema,
 } from "../validation";
+import { createSignedUpload, createSignedDownload } from "../lib/supabaseStorage";
 import { usersPrisma } from "../db/usersPrisma";
 
 function buildDirectKey(a: string, b: string) {
@@ -425,5 +428,71 @@ export async function findUsers(req: Request, res: Response) {
     });
   } catch (error: any) {
     return res.status(500).json({ success: false, error: error.message });
+  }
+}
+
+export async function createUploadUrl(req: Request, res: Response) {
+  try {
+    const { chatId } = chatIdParamSchema.parse(req.params);
+    const { contentType } = presignUploadSchema.parse(req.body);
+
+    const membership = await chatDb.membership.findUnique({
+      where: {
+        chatId_userId: {
+          chatId,
+          userId: req.auth._id,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!membership) {
+      return res.status(403).json({ success: false, error: "Not a member of this chat" });
+    }
+
+    const result = await createSignedUpload({ chatId, contentType });
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (error: any) {
+    console.error("[api-service] createUploadUrl error:", error);
+    return res.status(400).json({ success: false, error: error.message });
+  }
+}
+
+export async function createDownloadUrl(req: Request, res: Response) {
+  try {
+    const { chatId } = chatIdParamSchema.parse(req.params);
+    const { objectKey } = signDownloadSchema.parse(req.body);
+
+    if (!objectKey.startsWith(`chats/${chatId}/`)) {
+      return res.status(403).json({ success: false, error: "Invalid object key for this chat" });
+    }
+
+    const membership = await chatDb.membership.findUnique({
+      where: {
+        chatId_userId: {
+          chatId,
+          userId: req.auth._id,
+        },
+      },
+      select: { id: true },
+    });
+
+    if (!membership) {
+      return res.status(403).json({ success: false, error: "Not a member of this chat" });
+    }
+
+    const result = await createSignedDownload(objectKey);
+
+    return res.json({
+      success: true,
+      ...result,
+    });
+  } catch (error: any) {
+    console.error("[api-service] createDownloadUrl error:", error);
+    return res.status(400).json({ success: false, error: error.message });
   }
 }

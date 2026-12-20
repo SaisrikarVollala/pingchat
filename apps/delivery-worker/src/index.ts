@@ -14,6 +14,20 @@ import {
 const PORT = process.env.DELIVERY_GRPC_PORT || "50052";
 const RABBITMQ_URL = process.env.RABBITMQ_URL || "amqp://localhost:5672";
 const RABBITMQ_QUEUE = process.env.RABBITMQ_QUEUE || "pingchat.events";
+const RETRY_QUEUE = `${RABBITMQ_QUEUE}.retry`;
+const DLQ_QUEUE = `${RABBITMQ_QUEUE}.dlq`;
+const MAX_RETRIES = Number(process.env.RABBITMQ_MAX_RETRIES || 3);
+const RETRY_DELAY_MS = Number(process.env.RABBITMQ_RETRY_DELAY_MS || 5000);
+
+let reconnectTimer: NodeJS.Timeout | null = null;
+
+function scheduleReconnect() {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    void startRabbitConsumer();
+  }, 3000);
+}
 
 async function startRabbitConsumer() {
   try {
@@ -23,29 +37,90 @@ async function startRabbitConsumer() {
     });
     conn.on("close", () => {
       console.warn("[delivery-worker] RabbitMQ connection closed. Reconnecting in 3s...");
-      setTimeout(startRabbitConsumer, 3000);
+      scheduleReconnect();
     });
 
     const channel = await conn.createChannel();
     await channel.assertQueue(RABBITMQ_QUEUE, { durable: true });
+    await channel.assertQueue(RETRY_QUEUE, {
+      durable: true,
+      arguments: {
+        "x-message-ttl": RETRY_DELAY_MS,
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-routing-key": RABBITMQ_QUEUE,
+      },
+    });
+    await channel.assertQueue(DLQ_QUEUE, { durable: true });
     await channel.prefetch(20);
 
-    console.log(`[delivery-worker] Consuming RabbitMQ queue "${RABBITMQ_QUEUE}"`);
+    console.log(
+      `[delivery-worker] Consuming "${RABBITMQ_QUEUE}" (retry="${RETRY_QUEUE}" delay=${RETRY_DELAY_MS}ms max=${MAX_RETRIES}, dlq="${DLQ_QUEUE}")`
+    );
 
     await channel.consume(RABBITMQ_QUEUE, async (msg) => {
       if (!msg) return;
+
+      let event: DeliveryEventPayload;
       try {
-        const event = JSON.parse(msg.content.toString()) as DeliveryEventPayload;
+        event = JSON.parse(msg.content.toString()) as DeliveryEventPayload;
+      } catch (parseErr: any) {
+        console.error("[delivery-worker] Invalid JSON payload, moving to DLQ:", parseErr?.message);
+        channel.sendToQueue(DLQ_QUEUE, msg.content, {
+          persistent: true,
+          contentType: msg.properties.contentType || "application/json",
+          headers: {
+            ...msg.properties.headers,
+            "x-last-error": parseErr?.message || "Invalid JSON",
+            "x-failed-at": new Date().toISOString(),
+          },
+        });
+        channel.ack(msg);
+        return;
+      }
+
+      try {
         await handlePushEvent(event);
         channel.ack(msg);
-      } catch (err) {
-        console.error("[delivery-worker] Failed to process RabbitMQ message:", err);
-        channel.nack(msg, false, false);
+      } catch (err: any) {
+        const retryCount = Number(msg.properties.headers?.["x-retry-count"] ?? 0);
+        const errorMessage = err?.message || "Unknown delivery error";
+        const nextHeaders = {
+          ...msg.properties.headers,
+          "x-retry-count": retryCount + 1,
+          "x-last-error": errorMessage,
+        };
+
+        if (retryCount < MAX_RETRIES) {
+          console.warn(
+            `[delivery-worker] Delivery failed (attempt ${retryCount + 1}/${MAX_RETRIES}). Retrying in ${RETRY_DELAY_MS}ms:`,
+            errorMessage
+          );
+          channel.sendToQueue(RETRY_QUEUE, msg.content, {
+            persistent: true,
+            contentType: msg.properties.contentType || "application/json",
+            headers: nextHeaders,
+          });
+        } else {
+          console.error(
+            `[delivery-worker] Max retries (${MAX_RETRIES}) reached. Moving message to DLQ:`,
+            errorMessage
+          );
+          channel.sendToQueue(DLQ_QUEUE, msg.content, {
+            persistent: true,
+            contentType: msg.properties.contentType || "application/json",
+            headers: {
+              ...nextHeaders,
+              "x-failed-at": new Date().toISOString(),
+            },
+          });
+        }
+
+        channel.ack(msg);
       }
     });
   } catch (err: any) {
     console.error("[delivery-worker] RabbitMQ connect failed. Retrying in 3s...", err.message);
-    setTimeout(startRabbitConsumer, 3000);
+    scheduleReconnect();
   }
 }
 

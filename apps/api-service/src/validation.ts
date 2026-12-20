@@ -41,3 +41,19 @@ export const createGroupChatSchema = z.object({
   name: z.string().trim().min(1).max(100),
   memberIds: z.array(z.string().min(1)).min(1),
 });
+
+export const ALLOWED_MEDIA_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+] as const;
+
+export const presignUploadSchema = z.object({
+  contentType: z.enum(ALLOWED_MEDIA_TYPES),
+  fileName: z.string().trim().min(1).max(200).optional(),
+});
+
+export const signDownloadSchema = z.object({
+  objectKey: z.string().trim().min(1).max(500),
+});

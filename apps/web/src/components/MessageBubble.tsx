@@ -40,14 +40,9 @@ const MessageBubble = memo(
 
           {isMedia ? (
             imgError ? (
-              <a
-                href={content}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs underline break-all"
-              >
-                {content}
-              </a>
+              <div className="px-2 py-1.5 rounded-lg bg-base-content/10 text-xs opacity-75">
+                {type === "gif" ? "GIF" : "Image"} expired or unavailable
+              </div>
             ) : (
               <a
                 href={content}

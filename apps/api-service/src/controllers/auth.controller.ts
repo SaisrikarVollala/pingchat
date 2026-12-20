@@ -4,11 +4,14 @@ import jwt from "jsonwebtoken";
 import { usersPrisma } from "../db/usersPrisma";
 import { registerSchema, loginSchema, AuthToken } from "../validation";
 
-const JWT_SECRET = process.env.JWT_SECRET || "default_jwt_secret";
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  throw new Error("JWT_SECRET environment variable is required");
+}
 const IS_PROD = process.env.NODE_ENV === "production";
 
 function generateToken(payload: AuthToken): string {
-  return jwt.sign(payload, JWT_SECRET, {
+  return jwt.sign(payload, JWT_SECRET!, {
     expiresIn: "7d",
     issuer: "PingChat",
   });
