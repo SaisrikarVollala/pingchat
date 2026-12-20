@@ -1,8 +1,7 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import dotenv from "dotenv";
-dotenv.config();
 
 import { handleRegister, handleLogin, handleLogout, checkAuth } from "./controllers/auth.controller";
 import { getChats, createChat, createGroup, getMessages, findUsers } from "./controllers/chat.controller";

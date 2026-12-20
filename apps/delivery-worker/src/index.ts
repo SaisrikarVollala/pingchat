@@ -1,5 +1,4 @@
-import dotenv from "dotenv";
-dotenv.config();
+import "dotenv/config";
 
 import amqplib from "amqplib";
 import { grpc, loadDeliveryPackage } from "@pingchat/proto";
