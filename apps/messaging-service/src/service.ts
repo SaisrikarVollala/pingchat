@@ -1,4 +1,3 @@
-import { redis, redisKeys, redisTtl } from "@pingchat/redis";
 import { chatDb } from "@pingchat/chat-db";
 
 export type MessageType = "text" | "image" | "gif";
@@ -51,38 +50,10 @@ export async function updateMembershipWatermark(
   return otherMembers.map((m) => m.userId);
 }
 
+const TX_MAX_WAIT_MS = Number(process.env.TX_MAX_WAIT_MS || 10000);
+const TX_TIMEOUT_MS = Number(process.env.TX_TIMEOUT_MS || 15000);
+
 export async function processSendMessage(input: SendMessageInput) {
-  const idempotencyKey = redisKeys.idempotency(input.chatId, input.senderId, input.clientMessageId);
-  const claimed = await redis.set(idempotencyKey, "pending", "EX", redisTtl.idempotencySeconds, "NX");
-
-  if (!claimed) {
-    const existing = await chatDb.message.findUnique({
-      where: {
-        chatId_senderId_clientMessageId: {
-          chatId: input.chatId,
-          senderId: input.senderId,
-          clientMessageId: input.clientMessageId,
-        },
-      },
-    });
-
-    if (existing) {
-      return {
-        message: {
-          id: existing.id,
-          chatId: existing.chatId,
-          senderId: existing.senderId,
-          clientMessageId: existing.clientMessageId,
-          sequenceNumber: existing.sequenceNumber,
-          type: existing.type,
-          body: existing.body,
-          createdAt: existing.createdAt.toISOString(),
-        },
-        duplicate: true,
-      };
-    }
-  }
-
   try {
     // Single local ACID transaction in PostgreSQL:
     // 1. Verify membership
@@ -167,12 +138,42 @@ export async function processSendMessage(input: SendMessageInput) {
       });
 
       return payload;
+    }, {
+      maxWait: TX_MAX_WAIT_MS,
+      timeout: TX_TIMEOUT_MS,
     });
 
-    await redis.set(idempotencyKey, result.id, "EX", redisTtl.idempotencySeconds);
     return { message: result, duplicate: false };
-  } catch (error) {
-    await redis.del(idempotencyKey);
+  } catch (error: any) {
+    // Direct Postgres idempotency: unique violation on (chatId, senderId, clientMessageId)
+    // means this message was already committed — return the existing row with duplicate: true.
+    if (error?.code === "P2002") {
+      const existing = await chatDb.message.findUnique({
+        where: {
+          chatId_senderId_clientMessageId: {
+            chatId: input.chatId,
+            senderId: input.senderId,
+            clientMessageId: input.clientMessageId,
+          },
+        },
+      });
+
+      if (existing) {
+        return {
+          message: {
+            id: existing.id,
+            chatId: existing.chatId,
+            senderId: existing.senderId,
+            clientMessageId: existing.clientMessageId,
+            sequenceNumber: existing.sequenceNumber,
+            type: existing.type,
+            body: existing.body,
+            createdAt: existing.createdAt.toISOString(),
+          },
+          duplicate: true,
+        };
+      }
+    }
     throw error;
   }
 }

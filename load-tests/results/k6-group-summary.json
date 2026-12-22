@@ -1,0 +1,180 @@
+{
+  "root_group": {
+    "groups": [],
+    "checks": [
+      {
+        "name": "ws connected (101)",
+        "path": "::ws connected (101)",
+        "id": "2fea2be6d5d2c280d43a58060154352f",
+        "passes": 3990,
+        "fails": 0
+      }
+    ],
+    "name": "",
+    "path": "",
+    "id": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "options": {
+    "summaryTrendStats": [
+      "avg",
+      "min",
+      "med",
+      "max",
+      "p(90)",
+      "p(95)"
+    ],
+    "summaryTimeUnit": "",
+    "noColor": false
+  },
+  "state": {
+    "isStdOutTTY": false,
+    "isStdErrTTY": false,
+    "testRunDurationMs": 65001.529176
+  },
+  "metrics": {
+    "iteration_duration": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "min": 236.303627,
+        "med": 289.81750999999997,
+        "max": 15255.672702,
+        "p(90)": 350.9474385,
+        "p(95)": 412.94309034999986,
+        "avg": 581.6892957501246
+      }
+    },
+    "ws_sessions": {
+      "values": {
+        "count": 4035,
+        "rate": 62.07546270295762
+      },
+      "type": "counter",
+      "contains": "default"
+    },
+    "checks": {
+      "contains": "default",
+      "values": {
+        "fails": 0,
+        "rate": 1,
+        "passes": 3990
+      },
+      "type": "rate"
+    },
+    "socketio_ack_latency_ms": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 44.33167305236271,
+        "min": 14,
+        "med": 38,
+        "max": 413,
+        "p(90)": 68,
+        "p(95)": 86
+      },
+      "thresholds": {
+        "p(95)<5000": {
+          "ok": true
+        }
+      }
+    },
+    "ws_session_duration": {
+      "type": "trend",
+      "contains": "time",
+      "values": {
+        "avg": 380.9059779157896,
+        "min": 35.463225,
+        "med": 89.11322100000001,
+        "max": 15054.674618,
+        "p(90)": 150.0913741,
+        "p(95)": 211.97906019999985
+      }
+    },
+    "socketio_ack_ok": {
+      "contains": "default",
+      "values": {
+        "count": 7830,
+        "rate": 120.45870457599955
+      },
+      "type": "counter"
+    },
+    "data_sent": {
+      "values": {
+        "count": 3221489,
+        "rate": 49560.20328810118
+      },
+      "type": "counter",
+      "contains": "data"
+    },
+    "ws_msgs_sent": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 11985,
+        "rate": 184.38027769391502
+      }
+    },
+    "iterations": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 3990,
+        "rate": 61.383171297348426
+      }
+    },
+    "ws_msgs_received": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 15916,
+        "rate": 244.85577803724252
+      }
+    },
+    "data_received": {
+      "values": {
+        "count": 2735966,
+        "rate": 42090.79439642135
+      },
+      "type": "counter",
+      "contains": "data"
+    },
+    "socketio_ack_fail": {
+      "type": "counter",
+      "contains": "default",
+      "values": {
+        "count": 150,
+        "rate": 2.3076380186973093
+      }
+    },
+    "vus": {
+      "type": "gauge",
+      "contains": "default",
+      "values": {
+        "value": 1,
+        "min": 1,
+        "max": 99
+      }
+    },
+    "vus_max": {
+      "contains": "default",
+      "values": {
+        "value": 100,
+        "min": 100,
+        "max": 100
+      },
+      "type": "gauge"
+    },
+    "ws_connecting": {
+      "values": {
+        "min": 3.478878,
+        "med": 6.683364,
+        "max": 85.678873,
+        "p(90)": 11.652923999999999,
+        "p(95)": 14.126090399999999,
+        "avg": 8.16627905972739
+      },
+      "type": "trend",
+      "contains": "time"
+    }
+  }
+}

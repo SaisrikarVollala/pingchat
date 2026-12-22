@@ -39,6 +39,21 @@ export async function handlePushEvent(req: DeliveryEventPayload) {
   if (req.eventType === "message.created") {
     for (const userId of targetUserIds) {
       const assignedOffset = await inboxPrisma.$transaction(async (tx) => {
+        // Idempotency guard: if this message was already written on a previous attempt,
+        // reuse its offset instead of bumping user_inbox_cursor or failing with P2002.
+        const existing = await tx.pendingInbox.findUnique({
+          where: {
+            userId_messageId: {
+              userId,
+              messageId: req.aggregateId,
+            },
+          },
+          select: { offset: true },
+        });
+        if (existing) {
+          return existing.offset;
+        }
+
         const [{ last_offset }] = await tx.$queryRaw<
           Array<{ last_offset: number }>
         >`

@@ -42,7 +42,19 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
   await renewGatewayLease(gatewayId, GATEWAY_HOST, GATEWAY_PORT);
 
   // 2. Subscribe to Delivery Worker via gRPC server stream
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+
+  function scheduleReconnect() {
+    if (stopped || reconnectTimer) return;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connectDeliveryStream();
+    }, 3000);
+  }
+
   function connectDeliveryStream() {
+    if (stopped) return;
     console.log(`[gateway] Connecting to delivery-worker at ${DELIVERY_TARGET}...`);
     const stream = deliveryClient.SubscribeGateway({ gatewayId });
 
@@ -61,12 +73,12 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
 
     stream.on("error", (err: any) => {
       console.error("[gateway] Delivery stream error. Reconnecting in 3s...", err?.message);
-      setTimeout(connectDeliveryStream, 3000);
+      scheduleReconnect();
     });
 
     stream.on("end", () => {
       console.log("[gateway] Delivery stream closed. Reconnecting in 3s...");
-      setTimeout(connectDeliveryStream, 3000);
+      scheduleReconnect();
     });
   }
 
@@ -247,6 +259,8 @@ export async function setupGatewaySocket(io: Server, gatewayId: string) {
 
   return {
     stop: async () => {
+      stopped = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       clearInterval(leaseInterval);
       await removeGatewayLease(gatewayId);
     },

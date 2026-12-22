@@ -13,20 +13,41 @@ import {
 
 const PORT = process.env.DELIVERY_GRPC_PORT || "50052";
 const RABBITMQ_URL = process.env.RABBITMQ_URL || "amqp://localhost:5672";
-const RABBITMQ_QUEUE = process.env.RABBITMQ_QUEUE || "pingchat.events";
-const RETRY_QUEUE = `${RABBITMQ_QUEUE}.retry`;
-const DLQ_QUEUE = `${RABBITMQ_QUEUE}.dlq`;
-const MAX_RETRIES = Number(process.env.RABBITMQ_MAX_RETRIES || 3);
-const RETRY_DELAY_MS = Number(process.env.RABBITMQ_RETRY_DELAY_MS || 5000);
+const RABBITMQ_EXCHANGE = process.env.RABBITMQ_EXCHANGE || "pingchat.exchange";
+const RABBITMQ_QUEUE_PREFIX = process.env.RABBITMQ_QUEUE || "pingchat.events";
+const RABBITMQ_QUEUE_COUNT = Math.max(1, Number(process.env.RABBITMQ_QUEUE_COUNT || 1));
+const RABBITMQ_DLQ = process.env.RABBITMQ_DLQ || `${RABBITMQ_QUEUE_PREFIX}.dlq`;
+const MAX_RETRY_ATTEMPTS = Math.max(1, Number(process.env.RABBITMQ_MAX_RETRIES || 5));
+const BASE_RETRY_DELAY_MS = Math.max(100, Number(process.env.RABBITMQ_RETRY_DELAY_MS || 1000));
 
-let reconnectTimer: NodeJS.Timeout | null = null;
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-function scheduleReconnect() {
-  if (reconnectTimer) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = null;
-    void startRabbitConsumer();
-  }, 3000);
+async function processWithRetry(
+  event: DeliveryEventPayload,
+  queueName: string
+): Promise<void> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+    try {
+      await handlePushEvent(event);
+      return;
+    } catch (err) {
+      lastError = err;
+      console.error(
+        `[delivery-worker] ${queueName} attempt ${attempt}/${MAX_RETRY_ATTEMPTS} failed:`,
+        err
+      );
+      if (attempt < MAX_RETRY_ATTEMPTS) {
+        const delayMs = BASE_RETRY_DELAY_MS * Math.pow(2, attempt - 1);
+        await sleep(delayMs);
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 async function startRabbitConsumer() {
@@ -37,90 +58,69 @@ async function startRabbitConsumer() {
     });
     conn.on("close", () => {
       console.warn("[delivery-worker] RabbitMQ connection closed. Reconnecting in 3s...");
-      scheduleReconnect();
+      setTimeout(startRabbitConsumer, 3000);
     });
 
     const channel = await conn.createChannel();
-    await channel.assertQueue(RABBITMQ_QUEUE, { durable: true });
-    await channel.assertQueue(RETRY_QUEUE, {
-      durable: true,
-      arguments: {
-        "x-message-ttl": RETRY_DELAY_MS,
-        "x-dead-letter-exchange": "",
-        "x-dead-letter-routing-key": RABBITMQ_QUEUE,
-      },
-    });
-    await channel.assertQueue(DLQ_QUEUE, { durable: true });
-    await channel.prefetch(20);
+    await channel.assertExchange(RABBITMQ_EXCHANGE, "direct", { durable: true });
+    await channel.assertQueue(RABBITMQ_DLQ, { durable: true });
+    await channel.prefetch(1);
 
-    console.log(
-      `[delivery-worker] Consuming "${RABBITMQ_QUEUE}" (retry="${RETRY_QUEUE}" delay=${RETRY_DELAY_MS}ms max=${MAX_RETRIES}, dlq="${DLQ_QUEUE}")`
-    );
+    for (let i = 0; i < RABBITMQ_QUEUE_COUNT; i++) {
+      const queueName = `${RABBITMQ_QUEUE_PREFIX}.${i}`;
+      const routingKey = `shard.${i}`;
 
-    await channel.consume(RABBITMQ_QUEUE, async (msg) => {
-      if (!msg) return;
+      await channel.assertQueue(queueName, {
+        durable: true,
+        arguments: {
+          "x-single-active-consumer": true,
+        },
+      });
+      await channel.bindQueue(queueName, RABBITMQ_EXCHANGE, routingKey);
 
-      let event: DeliveryEventPayload;
-      try {
-        event = JSON.parse(msg.content.toString()) as DeliveryEventPayload;
-      } catch (parseErr: any) {
-        console.error("[delivery-worker] Invalid JSON payload, moving to DLQ:", parseErr?.message);
-        channel.sendToQueue(DLQ_QUEUE, msg.content, {
-          persistent: true,
-          contentType: msg.properties.contentType || "application/json",
-          headers: {
-            ...msg.properties.headers,
-            "x-last-error": parseErr?.message || "Invalid JSON",
-            "x-failed-at": new Date().toISOString(),
-          },
-        });
-        channel.ack(msg);
-        return;
-      }
+      await channel.consume(queueName, async (msg) => {
+        if (!msg) return;
 
-      try {
-        await handlePushEvent(event);
-        channel.ack(msg);
-      } catch (err: any) {
-        const retryCount = Number(msg.properties.headers?.["x-retry-count"] ?? 0);
-        const errorMessage = err?.message || "Unknown delivery error";
-        const nextHeaders = {
-          ...msg.properties.headers,
-          "x-retry-count": retryCount + 1,
-          "x-last-error": errorMessage,
-        };
-
-        if (retryCount < MAX_RETRIES) {
-          console.warn(
-            `[delivery-worker] Delivery failed (attempt ${retryCount + 1}/${MAX_RETRIES}). Retrying in ${RETRY_DELAY_MS}ms:`,
-            errorMessage
-          );
-          channel.sendToQueue(RETRY_QUEUE, msg.content, {
+        let event: DeliveryEventPayload;
+        try {
+          event = JSON.parse(msg.content.toString()) as DeliveryEventPayload;
+        } catch (parseErr) {
+          console.error(`[delivery-worker] Invalid JSON on ${queueName}, sending to DLQ:`, parseErr);
+          channel.sendToQueue(RABBITMQ_DLQ, msg.content, {
             persistent: true,
-            contentType: msg.properties.contentType || "application/json",
-            headers: nextHeaders,
+            contentType: "application/json",
           });
-        } else {
-          console.error(
-            `[delivery-worker] Max retries (${MAX_RETRIES}) reached. Moving message to DLQ:`,
-            errorMessage
-          );
-          channel.sendToQueue(DLQ_QUEUE, msg.content, {
-            persistent: true,
-            contentType: msg.properties.contentType || "application/json",
-            headers: {
-              ...nextHeaders,
-              "x-failed-at": new Date().toISOString(),
-            },
-          });
+          channel.ack(msg);
+          return;
         }
 
-        channel.ack(msg);
-      }
-    });
+        try {
+          await processWithRetry(event, queueName);
+          channel.ack(msg);
+        } catch (err) {
+          console.error(
+            `[delivery-worker] Exhausted ${MAX_RETRY_ATTEMPTS} retries on ${queueName}, sending to DLQ:`,
+            err
+          );
+          channel.sendToQueue(RABBITMQ_DLQ, msg.content, {
+            persistent: true,
+            contentType: "application/json",
+            headers: {
+              "x-failed-queue": queueName,
+              "x-error": err instanceof Error ? err.message : String(err),
+            },
+          });
+          channel.ack(msg);
+        }
+      });
+    }
+
+    console.log(
+      `[delivery-worker] Consuming ${RABBITMQ_QUEUE_COUNT} sharded queues on "${RABBITMQ_EXCHANGE}" (prefetch=1, single-active-consumer=true, retries=${MAX_RETRY_ATTEMPTS}, dlq="${RABBITMQ_DLQ}")`
+    );
   } catch (err: any) {
     console.error("[delivery-worker] RabbitMQ connect failed. Retrying in 3s...", err.message);
-    scheduleReconnect();
+    setTimeout(startRabbitConsumer, 3000);
   }
 }
 
